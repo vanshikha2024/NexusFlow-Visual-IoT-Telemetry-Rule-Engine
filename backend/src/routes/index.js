@@ -39,6 +39,7 @@ router.get('/', (req, res) => {
         resolveSavedWorkflow: 'GET /api/workflows/:id/resolve',
         updateWorkflow: 'PUT /api/workflows/:id',
         deleteWorkflow: 'DELETE /api/workflows/:id',
+        websocketTelemetry: 'WS /ws/telemetry',
       },
     },
     'Welcome to NexusFlow API'

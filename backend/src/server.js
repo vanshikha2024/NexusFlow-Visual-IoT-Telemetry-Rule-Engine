@@ -2,6 +2,7 @@ import app from './app.js';
 import { env } from './config/env.js';
 import { connectDB, disconnectDB } from './config/db.js';
 import { logger } from './utils/logger.js';
+import { attachWebSocketGateway, closeWebSocketGateway } from './websocket/index.js';
 
 let server;
 
@@ -13,7 +14,11 @@ const startServer = async () => {
         `NexusFlow backend listening on port ${env.PORT} in ${env.NODE_ENV} mode`
       );
       logger.info(`Health check available at http://localhost:${env.PORT}/api/health`);
+      logger.info(`WebSocket telemetry available at ws://localhost:${env.PORT}${env.WS_PATH}`);
     });
+
+    // Attach single WebSocket telemetry gateway to the Express HTTP server
+    attachWebSocketGateway(server);
 
     // Initialize MongoDB connection
     connectDB().catch((err) => {
@@ -28,6 +33,12 @@ const startServer = async () => {
 // Graceful shutdown handling
 const gracefulShutdown = async (signal) => {
   logger.info(`Received ${signal}. Shutting down gracefully...`);
+
+  try {
+    await closeWebSocketGateway();
+  } catch (err) {
+    logger.warn(`Error closing WebSocket gateway: ${err.message}`);
+  }
 
   if (server) {
     server.close(async () => {

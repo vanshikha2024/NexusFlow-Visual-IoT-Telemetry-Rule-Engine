@@ -26,6 +26,11 @@ export const env = Object.freeze({
   MAX_REQUEST_SIZE: process.env.MAX_REQUEST_SIZE || '2mb',
   INGESTION_CHUNK_SIZE: parseInt(process.env.INGESTION_CHUNK_SIZE, 10) || 250,
 
+  // WebSocket Live Telemetry Configuration
+  WS_PATH: process.env.WS_PATH || '/ws/telemetry',
+  WS_HEARTBEAT_INTERVAL_MS: parseInt(process.env.WS_HEARTBEAT_INTERVAL_MS, 10) || 30000,
+  WS_MAX_PAYLOAD_BYTES: parseInt(process.env.WS_MAX_PAYLOAD_BYTES, 10) || 65536,
+
   isProduction: process.env.NODE_ENV === 'production',
   isDevelopment: process.env.NODE_ENV !== 'production',
 });

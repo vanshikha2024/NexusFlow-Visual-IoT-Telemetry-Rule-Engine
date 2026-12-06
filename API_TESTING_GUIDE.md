@@ -621,6 +621,84 @@ node --test backend/tests/compiler.handlers.test.js backend/tests/logic.compiler
 npm --prefix backend test
 ```
 
+---
+
+## 11. Week 3 Day 2: WebSocket Telemetry Integration Guide (Frontend & Simulator Reference)
+
+The Express HTTP server hosts a single attached WebSocket gateway on the same port (`PORT`, default `5000`).
+
+### 11.1 Connection URLs
+- **Primary Endpoint**: `ws://localhost:5000/ws/telemetry`
+- **Alias Endpoint**: `ws://localhost:5000/ws`
+
+### 11.2 Expected Client -> Server Message Formats
+
+1. **Send Telemetry (Recommended Wrapped Format)**:
+   ```json
+   {
+     "type": "telemetry",
+     "payload": {
+       "sensorId": "turbine-temp-01",
+       "value": 84.5,
+       "unit": "°C",
+       "sensorType": "temperatureSensor",
+       "location": "Sector 4",
+       "timestamp": "2026-12-06T09:15:00.000Z"
+     }
+   }
+   ```
+   *(Flat JSON `{ "sensorId": "turbine-temp-01", "value": 84.5 }` without `type` is also accepted.)*
+
+2. **Subscribe to Workflow Rule Executions**:
+   ```json
+   {
+     "type": "subscribe_workflow",
+     "workflowId": "wf_1795450531240_xzw21y"
+   }
+   ```
+
+3. **Heartbeat Ping**:
+   ```json
+   { "type": "ping" }
+   ```
+
+### 11.3 Server -> Client Responses
+
+- **On Connect**:
+  ```json
+  { "type": "connected", "connectionId": "ws_...", "path": "/ws/telemetry", "serverTime": "..." }
+  ```
+- **Valid Telemetry Acknowledgment**:
+  ```json
+  { "type": "telemetry_ack", "sensorId": "turbine-temp-01", "timestamp": "...", "matchedWorkflows": 0 }
+  ```
+- **Validation / Malformed Frame Error**:
+  ```json
+  {
+    "type": "error",
+    "code": "VALIDATION_ERROR",
+    "message": "Telemetry validation failed.",
+    "errors": [{ "field": "value", "message": "value is required and must be a valid number." }]
+  }
+  ```
+
+### 11.4 Browser / Frontend Client Snippet
+```javascript
+const ws = new WebSocket('ws://localhost:5000/ws/telemetry');
+
+ws.onopen = () => {
+  ws.send(JSON.stringify({
+    type: 'telemetry',
+    payload: { sensorId: 'turbine-temp-01', value: 84.5, unit: '°C' }
+  }));
+};
+
+ws.onmessage = (event) => {
+  const frame = JSON.parse(event.data);
+  console.log('WS Frame:', frame);
+};
+```
+
 
 
 

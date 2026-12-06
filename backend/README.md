@@ -65,6 +65,9 @@ Configuration is managed via `backend/src/config/env.js`, loading from `.env` wi
 | `MAX_BATCH_SIZE` | `number` | `500` | Maximum records allowed in a single bulk request |
 | `MAX_REQUEST_SIZE` | `string` | `2mb` | Maximum body parser payload size |
 | `INGESTION_CHUNK_SIZE` | `number` | `250` | Database sub-batch chunk size for event-loop safety |
+| `WS_PATH` | `string` | `/ws/telemetry` | Primary WebSocket telemetry endpoint path |
+| `WS_HEARTBEAT_INTERVAL_MS` | `number` | `30000` | WebSocket keep-alive ping interval in milliseconds |
+| `WS_MAX_PAYLOAD_BYTES` | `number` | `65536` | Maximum WebSocket frame payload size (bytes) |
 | `LOG_LEVEL` | `string` | `info` | Logging verbosity (`debug`, `info`, `warn`, `error`, `silent`) |
 
 ---
@@ -103,6 +106,24 @@ Configuration is managed via `backend/src/config/env.js`, loading from `.env` wi
 * **`GET /api/workflows/:id/validate`**: Validate a stored workflow from database.
 * **`POST /api/workflows/resolve`**: Compiles validated nodes and edges into active adjacency lists, Kahn's topological sort, and execution stages.
 * **`GET /api/workflows/:id/resolve`**: Resolve dependencies for a stored workflow.
+
+### 3.5 WebSocket Live Telemetry Endpoint (Week 3 Day 2)
+* **Connection URL**: `ws://localhost:5000/ws/telemetry` (alias `/ws` also accepted on the same Express HTTP server port)
+* **Wrapped Telemetry Frame**:
+  ```json
+  {
+    "type": "telemetry",
+    "payload": {
+      "sensorId": "turbine-temp-01",
+      "value": 85.5,
+      "unit": "°C",
+      "sensorType": "temperatureSensor"
+    }
+  }
+  ```
+* **Ack Response**: `{ "type": "telemetry_ack", "sensorId": "turbine-temp-01", "timestamp": "...", "matchedWorkflows": 0 }`
+* **Control Frames**: `ping` -> `pong`, `subscribe_workflow` -> `subscribed`, `unsubscribe_workflow` -> `unsubscribed`.
+* **Responsibility Separation**: Live WebSocket telemetry is validated, normalized into `TelemetryEvent`, and routed to `TelemetryStreamService` for in-memory RxJS evaluation without duplicating REST MongoDB writes.
 
 ---
 
@@ -166,26 +187,26 @@ Executed on AMD Ryzen 5 5500U (12 cores @ 2.1GHz), 8GB RAM, Node.js v22.18.0:
 The backend features automated tests across all 14 test suites covering controllers, repositories, validators, parser, topological resolver, and the RxJS compiler:
 
 ```bash
-# Run complete test suite (152 tests)
+# Run complete test suite (164 tests)
 npm test
 
 # Run performance benchmark suite
 npm run benchmark
 
-# Run compiler unit tests
-node --test tests/compiler.handlers.test.js tests/logic.compiler.test.js
+# Run compiler and WebSocket integration unit tests
+node --test tests/compiler.handlers.test.js tests/logic.compiler.test.js tests/websocket.telemetry.test.js
 ```
 
 **Test Coverage Summary:**
-- **Total Tests:** 152
-- **Test Suites:** 40
-- **Pass Rate:** 100% (152 passing, 0 failing, 0 skipped)
+- **Total Tests:** 164
+- **Test Suites:** 44
+- **Pass Rate:** 100% (164 passing, 0 failing, 0 skipped)
 
 ---
 
 ## 7. Known Limitations & Technical Debt
 
-1. **Live WebSockets Not Connected**: WebSocket real-time event broadcasting to visual nodes is intentionally isolated for Weeks 3–4.
+1. **WebSocket-to-Pipeline Runtime Wiring**: The WebSocket telemetry gateway (`WS /ws/telemetry`) and `TelemetryStreamService` are integrated; Day 3–5 will connect `WorkflowRuntimeManager` to dynamically route live events into active compiled RxJS pipelines.
 2. **Mock Alert Sinks**: SMS (`smsAlert`), Webhook, and Email notification sinks are mock implementations recording into `ExecutionContext`. Production Twilio/carrier adapters belong to the alerting integration phase.
 3. **Database DDL Isolation**: The backend uses an adaptive Time-Series integration contract awaiting teammate Rishi's final MongoDB collection creation scripts.
 4. **Frontend Decoupling**: The backend supports the agreed visual JSON schema, but full end-to-end integration with Vanshika's React Flow canvas is scheduled for subsequent sprints.

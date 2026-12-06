@@ -186,22 +186,35 @@ interface RuleExecutionResult {
 
 ### 5.3 WebSocket Client-Server Message Protocol
 
+- **Connection Endpoint**: `ws://<host>:<port>/ws/telemetry` (default local: `ws://localhost:5000/ws/telemetry`; alias `/ws` also supported on the shared HTTP server).
+- **Max Frame Payload**: `65536` bytes (`WS_MAX_PAYLOAD_BYTES`, configurable).
+- **Heartbeat Interval**: `30000` ms (`WS_HEARTBEAT_INTERVAL_MS`, configurable).
+
 #### Client -> Server Frames:
 | Message Type | Purpose | Payload Example |
 | :--- | :--- | :--- |
-| `telemetry` | Send live sensor reading | `{ "sensorId": "turbine-01", "value": 85.5, "unit": "°C" }` |
-| `subscribe_workflow` | Subscribe to rule alerts for a workflow | `{ "workflowId": "wf_1795450531240_xzw21y" }` |
-| `unsubscribe_workflow` | Unsubscribe from workflow events | `{ "workflowId": "wf_1795450531240_xzw21y" }` |
-| `ping` | Connection heartbeat | `{}` |
+| `telemetry` | Send live sensor reading (wrapped) | `{ "type": "telemetry", "payload": { "sensorId": "turbine-01", "value": 85.5, "unit": "°C" } }` |
+| *(flat telemetry)* | Send live sensor reading (unwrapped) | `{ "sensorId": "turbine-01", "value": 85.5, "unit": "°C" }` |
+| `subscribe_workflow` | Subscribe to rule alerts for a workflow | `{ "type": "subscribe_workflow", "workflowId": "wf_1795450531240_xzw21y" }` |
+| `unsubscribe_workflow` | Unsubscribe from workflow events | `{ "type": "unsubscribe_workflow", "workflowId": "wf_1795450531240_xzw21y" }` |
+| `ping` | Connection heartbeat | `{ "type": "ping" }` |
 
 #### Server -> Client Frames:
 | Message Type | Purpose | Payload Example |
 | :--- | :--- | :--- |
-| `connected` | Acknowledge connection | `{ "connectionId": "conn_123", "serverTime": "..." }` |
-| `telemetry_ack` | Acknowledge telemetry receipt | `{ "sensorId": "turbine-01", "matchedWorkflows": 1 }` |
-| `rule_execution` | Broadcast alert breach | `{ ...RuleExecutionResult }` |
-| `pong` | Heartbeat response | `{ "serverTime": "..." }` |
-| `error` | Diagnostic error report | `{ "code": "VALIDATION_ERROR", "message": "..." }` |
+| `connected` | Acknowledge connection | `{ "type": "connected", "connectionId": "ws_123", "path": "/ws/telemetry", "serverTime": "..." }` |
+| `telemetry_ack` | Acknowledge telemetry receipt | `{ "type": "telemetry_ack", "sensorId": "turbine-01", "timestamp": "...", "matchedWorkflows": 0 }` |
+| `subscribed` | Acknowledge workflow subscription | `{ "type": "subscribed", "workflowId": "wf_...", "serverTime": "..." }` |
+| `unsubscribed` | Acknowledge workflow unsubscription | `{ "type": "unsubscribed", "workflowId": "wf_...", "serverTime": "..." }` |
+| `rule_execution` | Broadcast alert breach | `{ "type": "rule_execution", ...RuleExecutionResult }` |
+| `pong` | Heartbeat response | `{ "type": "pong", "serverTime": "..." }` |
+| `error` | Diagnostic error report | `{ "type": "error", "code": "VALIDATION_ERROR", "message": "...", "errors": [...] }` |
+
+#### WebSocket Error Codes:
+- `INVALID_JSON`: Payload could not be parsed as JSON or was empty.
+- `INVALID_MESSAGE_FORMAT`: Top-level JSON was not a plain object (e.g., array/primitive) or `type` was invalid.
+- `UNSUPPORTED_MESSAGE_TYPE`: Unrecognized message `type`.
+- `VALIDATION_ERROR`: Telemetry record failed schema validation (missing `sensorId`, non-numeric `value`, malformed `timestamp`) or missing `workflowId`.
 
 ---
 
@@ -253,8 +266,8 @@ sensorSubscriptions: Map<sensorId, Set<workflowId>>
 
 | Day | Focus | Planned Deliverables |
 | :---: | :--- | :--- |
-| **Day 1** | **Audit & Architecture** *(Current)* | Baseline audit (152/152 passing), gap identification, live execution architecture, event contracts, documentation. |
-| **Day 2** | **WebSocket Gateway** | Lightweight `ws` server attached to Express HTTP server, connection management, frame validation, and heartbeat protocol. |
+| **Day 1** | **Audit & Architecture** *(Completed)* | Baseline audit (152/152 passing), gap identification, live execution architecture, event contracts, documentation. |
+| **Day 2** | **WebSocket Gateway** *(Completed)* | Single-server `ws` gateway (`WS /ws/telemetry` & `/ws`), frame & telemetry validation, `TelemetryStreamService` separation, heartbeat & tests. |
 | **Day 3** | **Workflow Runtime Manager** | In-memory registry service, startup activation of active workflows, sensor-to-workflow $O(1)$ routing index. |
 | **Day 4** | **Live Telemetry Dispatch** | Wire incoming WebSocket telemetry to `WorkflowRuntimeManager.dispatchTelemetry()`, feeding live events into active RxJS pipelines. |
 | **Day 5** | **End-to-End Live Execution Testing** | Full integration tests: live telemetry streaming -> RxJS moving average -> threshold evaluation -> real-time alert broadcast. |
