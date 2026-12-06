@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ReactFlow, ReactFlowProvider, Background, Controls, MiniMap,
   addEdge, useNodesState, useEdgesState, useReactFlow,
@@ -11,6 +11,8 @@ import OpenDialog from './components/OpenDialog';
 import { connectionError, validateWorkflow } from './utils/validate';
 import { toFlow, maxNodeNumber } from './utils/workflowMapper';
 import * as api from './utils/api';
+import { startSimulator } from './utils/simulator';
+import useServerFeed from './hooks/useServerFeed';
 
 const nodeTypes = {
   turbineSensor: CustomNode,
@@ -32,6 +34,8 @@ function Canvas() {
   const [workflowId, setWorkflowId] = useState(null);
   const [busy, setBusy] = useState(false);
   const [dialog, setDialog] = useState(null);
+  const [liveMode, setLiveMode] = useState('off'); // 'off' | 'demo' | 'server'
+  const [readings, setReadings] = useState({});
   const [notice, setNotice] = useState(null);
   const noticeTimer = useRef(null);
   const { screenToFlowPosition, getNodes, getEdges } = useReactFlow();
@@ -41,10 +45,50 @@ function Canvas() {
     () => validateWorkflow(nodes, edges, workflowName),
     [nodes, edges, workflowName]
   );
-  const displayNodes = useMemo(
-    () => nodes.map((n) => ({ ...n, data: { ...n.data, issues: validation.byNode[n.id] ?? [] } })),
-    [nodes, validation]
+   const displayNodes = useMemo(
+    () => nodes.map((n) => ({
+      ...n,
+      data: {
+        ...n.data,
+        issues: validation.byNode[n.id] ?? [],
+        live: n.data.category === 'Data Source' ? readings[n.data.config?.sensorId] : undefined,
+      },
+    })),
+    [nodes, validation, readings]
   );
+
+  // ---- Live data: from the server WebSocket or the built-in demo simulator ----
+  const handleLiveEvent = useCallback((msg) => {
+    if (msg?.sensorId == null || typeof msg.value !== 'number') return;
+    if (msg.type !== 'telemetry' && msg.type !== 'rule_execution') return;
+    setReadings((r) => ({ ...r, [msg.sensorId]: { value: msg.value, timestamp: msg.timestamp } }));
+  }, []);
+
+  const serverStatus = useServerFeed({
+    enabled: liveMode === 'server',
+    workflowId,
+    onEvent: handleLiveEvent,
+  });
+
+  const sensorList = useMemo(() => {
+    const seen = new Map();
+    nodes.forEach((n) => {
+      if (n.data.category === 'Data Source' && n.data.config?.sensorId) seen.set(n.data.config.sensorId, n.type);
+    });
+    return [...seen].map(([sensorId, type]) => ({ sensorId, type }));
+  }, [nodes]);
+  const sensorKey = JSON.stringify(sensorList);
+
+  useEffect(() => {
+    if (liveMode !== 'demo' || sensorList.length === 0) return undefined;
+    return startSimulator(sensorList, handleLiveEvent);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [liveMode, sensorKey, handleLiveEvent]);
+
+  const changeLiveMode = (mode) => {
+    setLiveMode(mode);
+    setReadings({});
+  };
   const selectedNode = displayNodes.find((n) => n.id === selectedId) ?? null;
 
   const flash = (type, text) => {
@@ -192,6 +236,17 @@ function Canvas() {
           onChange={(e) => setWorkflowName(e.target.value)}
           placeholder="Workflow name"
         />
+        <select className="live-select" value={liveMode} onChange={(e) => changeLiveMode(e.target.value)}>
+          <option value="off">Live: Off</option>
+          <option value="demo">Live: Demo data</option>
+          <option value="server">Live: Server</option>
+        </select>
+           {liveMode === 'demo' && <span className="badge ok">● Demo data</span>}
+           {liveMode === 'server' && (
+          <span className={`badge ${serverStatus === 'open' ? 'ok' : 'warn'}`}>
+            {serverStatus === 'open' ? '● Connected' : serverStatus === 'connecting' ? 'Connecting…' : '○ Offline'}
+          </span>
+        )}
         <span className={`badge ${validation.total ? 'warn' : 'ok'}`}>
           {validation.total ? `⚠ ${validation.total} issue${validation.total > 1 ? 's' : ''}` : '✓ Valid'}
         </span>
