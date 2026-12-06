@@ -78,6 +78,7 @@ export class WorkflowRepository {
         name: data.name.trim(),
         description: data.description ? data.description.trim() : '',
         status: data.status || 'draft',
+        executionEngine: data.executionEngine || 'manual',
         version: 1,
         nodes: (data.nodes || []).map((node) => ({
           id: node.id.trim(),
@@ -254,6 +255,9 @@ export class WorkflowRepository {
             ? { description: updateData.description.trim() }
             : {}),
           ...(updateData.status ? { status: updateData.status } : {}),
+          ...(updateData.executionEngine !== undefined
+            ? { executionEngine: updateData.executionEngine }
+            : {}),
           ...(normalizedNodes !== undefined ? { nodes: normalizedNodes } : {}),
           ...(normalizedEdges !== undefined ? { edges: normalizedEdges } : {}),
           ...(updateData.metadata ? { metadata: updateData.metadata } : {}),
@@ -276,6 +280,9 @@ export class WorkflowRepository {
         updateFields.$set.description = updateData.description.trim();
       }
       if (updateData.status) updateFields.$set.status = updateData.status;
+      if (updateData.executionEngine !== undefined) {
+        updateFields.$set.executionEngine = updateData.executionEngine;
+      }
       if (normalizedNodes !== undefined) {
         updateFields.$set.nodes = normalizedNodes;
       }

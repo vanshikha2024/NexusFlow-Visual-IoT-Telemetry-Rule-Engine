@@ -7,6 +7,7 @@ import {
   deleteWorkflow,
   executeWorkflow,
 validateWorkflowGraph,
+  resolveWorkflowGraph,
 } from '../controllers/workflow.controller.js';
 import {
   validateCreateWorkflow,
@@ -24,6 +25,9 @@ router.get('/', listWorkflows);
 
 // POST /api/workflows/validate - Validate a workflow graph
 router.post('/validate', validateWorkflowGraph);
+
+// POST /api/workflows/resolve - Resolve graph dependencies
+router.post('/resolve', resolveWorkflowGraph);
 
 // GET /api/workflows/:id - Retrieve workflow by ID
 router.get('/:id', validateWorkflowId, getWorkflowById);

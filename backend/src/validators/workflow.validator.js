@@ -191,7 +191,14 @@ export const validateCreateWorkflow = (req, res, next) => {
   }
 
   const errors = [];
-  const { name, description, status, nodes, edges } = req.body;
+  const {
+    name,
+    description,
+    status,
+    nodes,
+    edges,
+    executionEngine,
+  } = req.body;
 
   // Name validation
   if (!name || typeof name !== 'string' || name.trim() === '') {
@@ -233,6 +240,23 @@ export const validateCreateWorkflow = (req, res, next) => {
 if (typeof status === 'string' && ALLOWED_STATUSES.has(status.toLowerCase())) {
   req.body.status = status.toLowerCase();
 }
+
+  // Execution engine validation
+  if (
+    executionEngine !== undefined &&
+    !["manual", "rxjs"].includes(
+      String(executionEngine).toLowerCase()
+    )
+  ) {
+    errors.push({
+      field: "executionEngine",
+      message: 'Workflow "executionEngine" must be either "manual" or "rxjs".',
+    });
+  }
+
+  if (typeof executionEngine === "string") {
+    req.body.executionEngine = executionEngine.toLowerCase();
+  }
 
   // Graph nodes & edges validation
   const graphValidation = validateGraph(nodes, edges || []);

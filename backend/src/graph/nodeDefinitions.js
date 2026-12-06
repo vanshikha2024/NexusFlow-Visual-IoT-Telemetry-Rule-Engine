@@ -28,6 +28,27 @@ export const DEFAULT_NODE_DEFINITIONS = {
       return errors;
     },
   },
+  liveTelemetry: {
+    category: NODE_CATEGORIES.DATA_SOURCE,
+    label: 'Live Telemetry',
+    description: 'Receives continuous real-time telemetry through WebSocket',
+    validateConfig: (config, node) => {
+      const errors = [];
+      const sensorId = config?.sensorId;
+
+      if (
+        !sensorId ||
+        typeof sensorId !== 'string' ||
+        sensorId.trim() === ''
+      ) {
+        errors.push(
+          `Live telemetry node "${node.id}" requires a non-empty string "sensorId" in config.`
+        );
+      }
+
+      return errors;
+    },
+  },
   temperatureSensor: {
     category: NODE_CATEGORIES.DATA_SOURCE,
     label: 'Temperature Sensor',

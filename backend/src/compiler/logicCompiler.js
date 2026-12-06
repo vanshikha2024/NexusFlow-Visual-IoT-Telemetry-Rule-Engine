@@ -3,9 +3,19 @@ import { share } from 'rxjs/operators';
 import { GraphDependencyResolver, defaultResolver } from '../graph/dependencyResolver.js';
 import { ExecutionContext } from './executionContext.js';
 import { resolveHandlerFactory } from './handlers/index.js';
+import { createSmsAlertSink } from './handlers/sms.handler.js';
+import {
+  createMongoTelemetrySource,
+  createLiveTelemetrySource,
+  createProductionMovingAverageOperator,
+  createLiveMovingAverageOperator,
+  createTelegramSink,
+  createWebhookSink,
+  createAlertSink,
+} from './productionHandlers.js';
 
 /**
- * NexusFlow Logic Compiler (Day 9)
+ * NexusFlow Logic Compiler
  *
  * Converts validated visual workflow graphs (React Flow JSON) into executable
  * RxJS Observable pipelines. Integrates graph parsing, structural validation,
@@ -15,9 +25,11 @@ export class NexusFlowLogicCompiler {
   /**
    * @param {Object} [options={}]
    * @param {GraphDependencyResolver} [options.resolver]
+   * @param {Object} [options.handlerFactories]
    */
   constructor(options = {}) {
     this.resolver = options.resolver || defaultResolver;
+    this.handlerFactories = options.handlerFactories || {};
   }
 
   /**
@@ -70,7 +82,8 @@ export class NexusFlowLogicCompiler {
     // 2. Build Observables in Topological Order
     for (const nodeId of plan.topologicalOrder) {
       const node = plan.nodesById.get(nodeId);
-      const factory = resolveHandlerFactory(node);
+      const nodeType = String(node.type || '').trim().toLowerCase();
+      const factory = this.handlerFactories[nodeType] || resolveHandlerFactory(node);
 
       if (!factory) {
         compileErrors.push({
@@ -120,13 +133,14 @@ export class NexusFlowLogicCompiler {
           observables.set(node.id, current$);
 
           // If sink, automatically attach subscriber to activate the pipeline
-          if (node.isSink) {
+          if (node.isSink && compileOptions.autoSubscribeSinks !== false) {
             const subscription = current$.subscribe({
               next: () => {},
               error: (err) => {
                 context.recordError(node.id, err);
               },
             });
+
             context.addSubscription(subscription);
           }
         } catch (err) {
@@ -235,9 +249,160 @@ export class NexusFlowLogicCompiler {
       dispose: () => compiled.dispose(),
     };
   }
+
+    async executeAsync(workflowInput, executeOptions = {}) {
+    const sequence = executeOptions.sequence || null;
+
+    const compiled = this.compile(workflowInput, {
+      ...executeOptions,
+      autoSubscribeSinks: false,
+    });
+
+    if (!compiled.success) {
+      return {
+        success: false,
+        workflowId: null,
+        alerts: [],
+        emissions: {},
+        errors: compiled.errors,
+        warnings: compiled.warnings,
+        plan: null,
+        summary: {
+          totalSamplesFed: 0,
+          alertCount: 0,
+          hasErrors: true,
+          pipelinesRun: 0,
+        },
+      };
+    }
+
+    const { context, plan, observables } = compiled;
+
+    try {
+      if (Array.isArray(sequence) && sequence.length > 0) {
+        const primarySensorId =
+          executeOptions.sensorId ||
+          plan.sources[0]?.config?.sensorId ||
+          plan.sources[0]?.data?.sensorId ||
+          plan.sources[0]?.id ||
+          'default-sensor';
+
+        for (const sample of sequence) {
+          context.feed(primarySensorId, sample);
+        }
+      }
+
+      const sinkIds = new Set(
+        plan.nodes
+          .filter((node) => node.isSink)
+          .map((node) => node.id)
+      );
+
+      const terminalNodes = plan.nodes.filter(
+        (node) => !Array.isArray(node.downstream) || node.downstream.length === 0
+      );
+
+      const executionNodes = sinkIds.size > 0
+        ? plan.nodes.filter((node) => sinkIds.has(node.id))
+        : terminalNodes;
+
+      const subscriptions = executionNodes
+        .map((node) => ({
+          nodeId: node.id,
+          observable: observables.get(node.id),
+        }))
+        .filter((item) => item.observable);
+
+      await Promise.allSettled(
+        subscriptions.map(({ nodeId, observable }) =>
+          new Promise((resolve, reject) => {
+            const subscription = observable.subscribe({
+              next: () => {},
+              error: (error) => {
+                context.recordError(nodeId, error);
+                reject(error);
+              },
+              complete: resolve,
+            });
+
+            context.addSubscription(subscription);
+          })
+        )
+      );
+
+      const alerts = context.getAlerts();
+      const emissions = context.getAllEmissions();
+      const errors = context.getErrors();
+
+      return {
+        success: !context.hasErrors(),
+        workflowId: plan.workflowId,
+        workflowName: plan.workflowName,
+        alerts,
+        emissions,
+        errors,
+        warnings: compiled.warnings,
+        plan,
+        summary: {
+          totalSamplesFed: Array.isArray(sequence)
+            ? sequence.length
+            : 0,
+          alertCount: alerts.length,
+          hasErrors: context.hasErrors(),
+          pipelinesRun: plan.pipelines.length,
+        },
+      };
+    } catch (error) {
+      return {
+        success: false,
+        workflowId: plan.workflowId,
+        workflowName: plan.workflowName,
+        alerts: context.getAlerts(),
+        emissions: context.getAllEmissions(),
+        errors: context.getErrors(),
+        warnings: compiled.warnings,
+        plan,
+        message: error.message,
+        summary: {
+          totalSamplesFed: Array.isArray(sequence)
+            ? sequence.length
+            : 0,
+          alertCount: context.getAlerts().length,
+          hasErrors: true,
+          pipelinesRun: plan.pipelines.length,
+        },
+      };
+    } finally {
+      compiled.dispose();
+    }
+  }
 }
 
 export const defaultCompiler = new NexusFlowLogicCompiler();
+
+export const productionCompiler = new NexusFlowLogicCompiler({
+  handlerFactories: {
+    datasource: createMongoTelemetrySource,
+    temperaturesensor: createMongoTelemetrySource,
+    humiditysensor: createMongoTelemetrySource,
+    pressuresensor: createMongoTelemetrySource,
+    turbinesensor: createMongoTelemetrySource,
+    vibrationsensor: createMongoTelemetrySource,
+    sensor: createMongoTelemetrySource,
+    source: createMongoTelemetrySource,
+    livetelemetry: createLiveTelemetrySource,
+
+    movingaverage: createProductionMovingAverageOperator,
+    average: createProductionMovingAverageOperator,
+    livemovingaverage: createLiveMovingAverageOperator,
+
+    sms: createSmsAlertSink,
+    smsalert: createSmsAlertSink,
+    telegram: createTelegramSink,
+    webhook: createWebhookSink,
+    alert: createAlertSink,
+  },
+});
 
 /**
  * Convenience helper to compile a visual workflow graph.

@@ -107,6 +107,11 @@ const workflowSchema = new mongoose.Schema(
       },
       default: 'draft',
     },
+    executionEngine: {
+      type: String,
+      enum: ['manual', 'rxjs'],
+      default: 'manual',
+    },
     version: {
       type: Number,
       default: 1,

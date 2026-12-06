@@ -3,6 +3,7 @@ import { workflowExecutionService } from '../services/workflowExecution.service.
 import { ApiResponse } from '../utils/apiResponse.js';
 import { asyncHandler } from '../utils/asyncHandler.js';
 import { validateGraph } from "../graph/index.js";
+import { defaultResolver } from "../graph/dependencyResolver.js";
 
 /**
  * Create a new visual workflow graph.
@@ -111,3 +112,25 @@ export const validateWorkflowGraph = asyncHandler(async (req, res) => {
   );
 });
 
+
+
+/**
+ * Resolve workflow dependencies and return an execution plan.
+ * POST /api/workflows/resolve
+ */
+export const resolveWorkflowGraph = asyncHandler(async (req, res) => {
+  const { nodes = [], edges = [] } = req.body;
+
+  const resolution = defaultResolver.resolve(
+    { nodes, edges },
+    { validateFirst: false, strategy: "WARN" }
+  );
+
+  return ApiResponse.success(
+    res,
+    resolution,
+    resolution.success
+      ? "Workflow dependency resolution successful"
+      : "Workflow dependency resolution failed"
+  );
+});

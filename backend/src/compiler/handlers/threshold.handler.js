@@ -55,7 +55,11 @@ export const createThresholdOperator = (node, context = null, options = {}) => {
   ).trim();
 
   const rawThreshold =
-    node.config?.threshold ?? node.data?.threshold ?? options.threshold;
+    node.config?.threshold ??
+    node.config?.value ??
+    node.data?.threshold ??
+    node.data?.value ??
+    options.threshold;
 
   if (rawThreshold === undefined || rawThreshold === null) {
     throw new Error(

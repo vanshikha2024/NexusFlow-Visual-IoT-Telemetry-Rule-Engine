@@ -2,7 +2,13 @@
  * NexusFlow Logic Compiler Module Facade (Day 9)
  */
 
-export { NexusFlowLogicCompiler, defaultCompiler, compileWorkflow, executeWorkflow } from './logicCompiler.js';
+export {
+  NexusFlowLogicCompiler,
+  defaultCompiler,
+  productionCompiler,
+  compileWorkflow,
+  executeWorkflow,
+} from './logicCompiler.js';
 export { ExecutionContext } from './executionContext.js';
 export {
   createDataSourceObservable,

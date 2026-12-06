@@ -46,7 +46,7 @@ describe("Workflow Execution API", () => {
     webhookService.sendWebhook = originalSendWebhook;
   });
 
- 
+
   beforeEach(() => {
     mockWorkflowStore.length = 0;
     mockExecutionStore.length = 0;
@@ -484,30 +484,33 @@ it("skips webhook delivery when the upstream threshold is false", async () => {
           config: { operator: ">", threshold: 75 },
         },
         {
-          id: "sms",
-          type: "action",
+          id: "sms1",
+          type: "sms",
           label: "SMS Alert",
           config: {
             recipient: "+15550199",
             message: "Moving average alert",
           },
+          data: {
+            recipient: "+15550199",
+            message: "Moving average alert"
+          }
         },
       ],
       edges: [
         { source: "sensor", target: "average" },
         { source: "average", target: "threshold" },
-        { source: "threshold", target: "sms" },
+        { source: "threshold", target: "sms1" },
       ],
     });
 
     const response = await request(app)
       .post(`/api/workflows/${workflow.id}/execute`)
       .expect(200);
-
     assert.equal(response.body.data.status, "completed");
     assert.equal(response.body.data.results.average, 80);
     assert.equal(response.body.data.results.threshold, true);
-    assert.equal(response.body.data.results.sms.triggered, true);
+    assert.equal(response.body.data.results.sms1.triggered, true);
     assert.equal(response.body.data.executionLog.length, 4);
     assert.equal(mockExecutionStore[0].status, "completed");
   });

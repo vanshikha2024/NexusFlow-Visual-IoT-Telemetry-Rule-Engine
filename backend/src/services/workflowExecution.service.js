@@ -3,10 +3,12 @@ import {
 } from "../repositories/executionHistory.repository.js";
 
 import { validateGraph } from "../graph/index.js";
+import { defaultResolver } from "../graph/dependencyResolver.js";
 import { ApiError } from "../utils/apiError.js";
 import { telemetryService } from "./telemetry.service.js";
 import { webhookService } from "./webhook.service.js";
 import { telegramService } from "./telegram.service.js";
+import { productionCompiler } from "../compiler/index.js";
 
 export class WorkflowExecutionService {
   async executeWorkflow(workflow) {
@@ -56,7 +58,99 @@ export class WorkflowExecutionService {
         );
       }
 
-      const processed = new Set();
+      const dependencyResolution = defaultResolver.resolve(
+      { nodes, edges },
+      { validateFirst: false, strategy: "WARN" }
+    );
+
+    const resolverOrder =
+      dependencyResolution.success &&
+      Array.isArray(dependencyResolution.plan?.topologicalOrder)
+        ? dependencyResolution.plan.topologicalOrder
+        : [];
+
+    const resolverRank = new Map(
+      resolverOrder.map((nodeId, index) => [nodeId, index])
+    );
+
+    const processed = new Set();
+
+    // Priority 1: Execute production workflow through RxJS compiler.
+    if (workflow.executionEngine === "rxjs") {
+      const rxjsResult = await productionCompiler.executeAsync(
+        { nodes, edges },
+        {
+          workflowId: String(workflowId || ""),
+          workflowName: workflow.name || "Workflow",
+          telemetryService,
+          webhookService,
+          telegramService,
+        }
+      );
+
+      for (const node of nodes) {
+        const nodeId = node.id;
+        const nodeName =
+          node.data?.label || node.label || node.type || nodeId;
+
+        const emittedItems = rxjsResult.emissions?.[nodeId] || [];
+        const output =
+          emittedItems.length > 0
+            ? emittedItems[emittedItems.length - 1]
+            : null;
+
+        results[nodeId] = output;
+
+        executionLog.push({
+          nodeId,
+          nodeName,
+          output,
+          status: emittedItems.length > 0 ? "success" : "failed",
+        });
+      }
+
+      if (!rxjsResult.success) {
+        const errorMessages = Object.entries(rxjsResult.errors || {})
+          .map(([nodeId, error]) => `${nodeId}: ${error.message}`)
+          .join("; ");
+
+        throw new Error(
+          errorMessages || rxjsResult.message || "RxJS workflow execution failed."
+        );
+      }
+
+      hasLiveActions = nodes.some((node) => {
+        const label = String(
+          node.data?.label || node.label || node.type || ""
+        ).trim().toLowerCase();
+
+        return (
+          label === "telegram" ||
+          label === "telegram alert" ||
+          label === "webhook"
+        );
+      });
+
+      hasSimulatedActions = nodes.some((node) => {
+        const label = String(
+          node.data?.label || node.label || node.type || ""
+        ).trim().toLowerCase();
+
+        return label === "sms" || label === "sms alert";
+      });
+
+      const executedAt = new Date();
+      const history = await saveHistory("completed");
+
+      return {
+        status: "completed",
+        mode: getExecutionMode(),
+        results,
+        executionLog,
+        executedAt: executedAt.toISOString(),
+        historyId: history.id,
+      };
+    }
 
       while (processed.size < nodes.length) {
         const readyNodes = nodes.filter(
@@ -67,7 +161,13 @@ export class WorkflowExecutionService {
               .every((edge) => processed.has(edge.source))
         );
 
-        if (!readyNodes.length) {
+        readyNodes.sort(
+        (a, b) =>
+          (resolverRank.get(a.id) ?? Number.MAX_SAFE_INTEGER) -
+          (resolverRank.get(b.id) ?? Number.MAX_SAFE_INTEGER)
+      );
+
+      if (!readyNodes.length) {
           throw new Error(
             "Workflow contains a cycle or invalid connection."
           );
