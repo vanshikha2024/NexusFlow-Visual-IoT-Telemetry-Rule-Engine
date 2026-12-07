@@ -268,7 +268,7 @@ sensorSubscriptions: Map<sensorId, Set<workflowId>>
 | :---: | :--- | :--- |
 | **Day 1** | **Audit & Architecture** *(Completed)* | Baseline audit (152/152 passing), gap identification, live execution architecture, event contracts, documentation. |
 | **Day 2** | **WebSocket Gateway** *(Completed)* | Single-server `ws` gateway (`WS /ws/telemetry` & `/ws`), frame & telemetry validation, `TelemetryStreamService` separation, heartbeat & tests. |
-| **Day 3** | **Workflow Runtime Manager** | In-memory registry service, startup activation of active workflows, sensor-to-workflow $O(1)$ routing index. |
+| **Day 3** | **Workflow Runtime Manager** *(Completed)* | Implemented `RuleExecutionService` (`ruleExecution.service.js`), active compiled pipeline registry, $O(1)$ `sensorId` routing index, lifecycle sync, and live WebSocket-to-RxJS execution tests. |
 | **Day 4** | **Live Telemetry Dispatch** | Wire incoming WebSocket telemetry to `WorkflowRuntimeManager.dispatchTelemetry()`, feeding live events into active RxJS pipelines. |
 | **Day 5** | **End-to-End Live Execution Testing** | Full integration tests: live telemetry streaming -> RxJS moving average -> threshold evaluation -> real-time alert broadcast. |
 

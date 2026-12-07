@@ -131,6 +131,9 @@ export const parseWebSocketFrame = (rawData) => {
         ok: true,
         kind: 'telemetry',
         payload: telemetryPayload,
+        ...(typeof parsed.workflowId === 'string' && parsed.workflowId.trim() !== ''
+          ? { workflowId: parsed.workflowId.trim() }
+          : {}),
       };
     }
 
@@ -323,6 +326,7 @@ export class TelemetryWebSocketGateway {
         clientId: connectionId,
         remoteAddress: clientState.remoteAddress,
         channel: 'websocket',
+        ...(frame.workflowId ? { workflowId: frame.workflowId } : {}),
       });
 
       if (!result.accepted) {

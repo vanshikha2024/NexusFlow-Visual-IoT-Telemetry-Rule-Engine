@@ -3,11 +3,15 @@ import { env } from './config/env.js';
 import { connectDB, disconnectDB } from './config/db.js';
 import { logger } from './utils/logger.js';
 import { attachWebSocketGateway, closeWebSocketGateway } from './websocket/index.js';
+import { ruleExecutionService } from './services/ruleExecution.service.js';
 
 let server;
 
 const startServer = async () => {
   try {
+    // Ensure live rule evaluator is wired to incoming telemetry stream
+    ruleExecutionService.attachToStream();
+
     // Start Express HTTP listener
     server = app.listen(env.PORT, () => {
       logger.info(
@@ -20,10 +24,16 @@ const startServer = async () => {
     // Attach single WebSocket telemetry gateway to the Express HTTP server
     attachWebSocketGateway(server);
 
-    // Initialize MongoDB connection
-    connectDB().catch((err) => {
-      logger.warn(`Initial MongoDB connection failed: ${err.message}`);
-    });
+    // Initialize MongoDB connection and load active rule workflows into memory
+    connectDB()
+      .then((conn) => {
+        if (conn) {
+          return ruleExecutionService.loadActiveWorkflows();
+        }
+      })
+      .catch((err) => {
+        logger.warn(`Initial MongoDB connection failed: ${err.message}`);
+      });
   } catch (error) {
     logger.error('Failed to start server:', error);
     process.exit(1);
@@ -35,9 +45,10 @@ const gracefulShutdown = async (signal) => {
   logger.info(`Received ${signal}. Shutting down gracefully...`);
 
   try {
+    ruleExecutionService.stop();
     await closeWebSocketGateway();
   } catch (err) {
-    logger.warn(`Error closing WebSocket gateway: ${err.message}`);
+    logger.warn(`Error shutting down runtime services: ${err.message}`);
   }
 
   if (server) {

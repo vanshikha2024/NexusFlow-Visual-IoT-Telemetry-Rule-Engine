@@ -1,4 +1,5 @@
 import { workflowRepository } from '../repositories/workflow.repository.js';
+import { ruleExecutionService } from './ruleExecution.service.js';
 import { ApiError } from '../utils/apiError.js';
 import { logger } from '../utils/logger.js';
 import { validateGraph, resolveGraphDependencies } from '../graph/index.js';
@@ -6,9 +7,11 @@ import { validateGraph, resolveGraphDependencies } from '../graph/index.js';
 export class WorkflowService {
   /**
    * @param {import('../repositories/workflow.repository.js').WorkflowRepository} [repo]
+   * @param {import('./ruleExecution.service.js').RuleExecutionService} [runtimeService]
    */
-  constructor(repo = workflowRepository) {
+  constructor(repo = workflowRepository, runtimeService = ruleExecutionService) {
     this.repo = repo;
+    this.runtimeService = runtimeService;
   }
 
   /**
@@ -22,6 +25,7 @@ export class WorkflowService {
     logger.info(
       `Created workflow "${result.name}" (ID: ${result.id}, nodes: ${result.nodes?.length || 0}, edges: ${result.edges?.length || 0})`
     );
+    this.runtimeService?.syncWorkflowLifecycle?.(result, 'upsert');
     return result;
   }
 
@@ -82,6 +86,7 @@ export class WorkflowService {
     logger.info(
       `Updated workflow "${updated.name}" (ID: ${updated.id}, v${updated.version}, nodes: ${updated.nodes?.length || 0})`
     );
+    this.runtimeService?.syncWorkflowLifecycle?.(updated, 'upsert', id);
     return updated;
   }
 
@@ -99,6 +104,7 @@ export class WorkflowService {
     }
 
     const success = await this.repo.deleteWorkflowById(id);
+    this.runtimeService?.syncWorkflowLifecycle?.(null, 'delete', id);
     logger.info(`Deleted workflow ID: ${id}`);
     return { id, deleted: success };
   }
