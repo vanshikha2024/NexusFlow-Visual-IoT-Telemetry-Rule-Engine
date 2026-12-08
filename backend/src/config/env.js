@@ -13,6 +13,17 @@ export const env = Object.freeze({
   PORT: parseInt(process.env.PORT, 10) || 5000,
   NODE_ENV: process.env.NODE_ENV || 'development',
   FRONTEND_URL: process.env.FRONTEND_URL || 'http://localhost:5173',
+
+  // Native WebSocket configuration
+  WS_PATH: process.env.WS_PATH || '/ws',
+  WS_HEARTBEAT_INTERVAL_MS: Math.max(
+    parseInt(process.env.WS_HEARTBEAT_INTERVAL_MS, 10) || 30000,
+    5000
+  ),
+  WS_MAX_PAYLOAD_BYTES: Math.max(
+    parseInt(process.env.WS_MAX_PAYLOAD_BYTES, 10) || 1024 * 1024,
+    1024
+  ),
   MONGODB_URI: process.env.MONGODB_URI || 'mongodb://localhost:27017/nexusflow',
 
     // Telegram notification configuration

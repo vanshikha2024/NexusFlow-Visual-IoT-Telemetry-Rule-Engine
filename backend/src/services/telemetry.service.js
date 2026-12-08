@@ -1,5 +1,4 @@
-import { broadcastTelemetry } from './telemetrySocket.service.js';
-
+import { telemetryStreamService } from './telemetryStream.service.js';
 import { telemetryRepository } from '../repositories/telemetry.repository.js';
 import { logger } from '../utils/logger.js';
 import {
@@ -17,7 +16,7 @@ export class TelemetryService {
     try {
       const result = await this.repo.insertTelemetry(data);
       recordSingleIngestion();
-      broadcastTelemetry(result);
+      telemetryStreamService.handleLiveTelemetry(result);
 
       logger.debug(
         `Ingested telemetry for sensor "${result.metadata?.sensorId}": value=${result.value}`
@@ -34,8 +33,11 @@ export class TelemetryService {
     try {
       const result = await this.repo.insertManyTelemetry(records);
       recordBulkIngestion(result.insertedCount);
-      if (Array.isArray(result.documents)) result.documents.forEach(broadcastTelemetry);
-
+      if (Array.isArray(result.documents)) {
+        result.documents.forEach((record) => {
+          telemetryStreamService.handleLiveTelemetry(record);
+        });
+      }
       logger.info(
         `Bulk ingested ${result.insertedCount} telemetry records`
       );

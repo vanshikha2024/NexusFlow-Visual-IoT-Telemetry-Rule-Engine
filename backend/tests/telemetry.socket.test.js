@@ -1,76 +1,175 @@
+
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 import { once } from 'node:events';
-import { io as createClient } from 'socket.io-client';
-import {
-  initializeTelemetrySocket,
-  broadcastTelemetry,
-  getTelemetrySocket,
-} from '../src/services/telemetrySocket.service.js';
+import { WebSocket } from 'ws';
 
-test('Socket.IO connects clients and broadcasts single and bulk telemetry', async () => {
+import {
+  attachWebSocketGateway,
+  closeWebSocketGateway,
+} from '../src/websocket/index.js';
+
+function waitForFrames(client, expectedCount, predicate) {
+  return new Promise((resolve, reject) => {
+    const frames = [];
+
+    const timeout = setTimeout(() => {
+      cleanup();
+      reject(new Error('Timed out waiting for WebSocket frames'));
+    }, 5000);
+
+    const onMessage = (raw) => {
+      try {
+        const frame = JSON.parse(raw.toString());
+
+        if (predicate(frame)) {
+          frames.push(frame);
+
+          if (frames.length === expectedCount) {
+            cleanup();
+            resolve(frames);
+          }
+        }
+      } catch (error) {
+        cleanup();
+        reject(error);
+      }
+    };
+
+    const cleanup = () => {
+      clearTimeout(timeout);
+      client.off('message', onMessage);
+    };
+
+    client.on('message', onMessage);
+  });
+}
+
+test('Native WebSocket connects clients and broadcasts single and bulk telemetry', async () => {
   const httpServer = createServer();
-  const socketServer = initializeTelemetrySocket(httpServer);
   let client;
 
   try {
-    await new Promise((resolve) => httpServer.listen(0, '127.0.0.1', resolve));
+    const gateway = attachWebSocketGateway(httpServer);
+
+    await new Promise((resolve) => {
+      httpServer.listen(0, '127.0.0.1', resolve);
+    });
 
     const address = httpServer.address();
-    client = createClient(`http://127.0.0.1:${address.port}`, {
-      transports: ['websocket'],
-      reconnection: false,
-    });
 
-    const connectedEvent = once(client, 'telemetry:connected');
-    await once(client, 'connect');
+   client = new WebSocket(
+      `ws://127.0.0.1:${address.port}/ws`
+    );
 
-    const [connectionPayload] = await connectedEvent;
+    // Register the listener before the connection opens.
+    const connectedFrames = waitForFrames(
+      client,
+      1,
+      (frame) => frame.type === 'connected'
+    );
 
-    assert.equal(connectionPayload.success, true);
-    assert.equal(getTelemetrySocket(), socketServer);
+    await once(client, 'open');
 
+    const [connectionFrame] = await connectedFrames;
+
+    assert.ok(connectionFrame);
+    assert.equal(gateway.getStats().connectedClients, 1);
+
+    // Test a single telemetry record.
     const singleRecord = {
-      metadata: { sensorId: 'socket-test-single' },
+      sensorId: 'socket-test-single',
       value: 25,
+      timestamp: new Date().toISOString(),
     };
 
-    const singleEvent = once(client, 'telemetry:new');
+    const singleBroadcast = waitForFrames(
+      client,
+      1,
+      (frame) => frame.type === 'telemetry'
+    );
 
-    assert.equal(broadcastTelemetry(singleRecord), true);
+    const singleAck = waitForFrames(
+      client,
+      1,
+      (frame) => frame.type === 'telemetry_ack'
+    );
 
-    const [receivedSingle] = await singleEvent;
-    assert.deepEqual(receivedSingle, singleRecord);
+    client.send(JSON.stringify({
+      type: 'telemetry',
+      payload: singleRecord,
+    }));
 
+    const [[receivedSingle], [singleAckFrame]] = await Promise.all([
+      singleBroadcast,
+      singleAck,
+    ]);
+
+    assert.equal(receivedSingle.payload.sensorId, singleRecord.sensorId);
+    assert.equal(receivedSingle.payload.value, singleRecord.value);
+    assert.equal(singleAckFrame.type, 'telemetry_ack');
+
+    // Test multiple telemetry records.
     const bulkRecords = [
-      { metadata: { sensorId: 'socket-test-bulk-1' }, value: 30 },
-      { metadata: { sensorId: 'socket-test-bulk-2' }, value: 31 },
+      {
+        sensorId: 'socket-test-bulk-1',
+        value: 30,
+        timestamp: new Date().toISOString(),
+      },
+      {
+        sensorId: 'socket-test-bulk-2',
+        value: 31,
+        timestamp: new Date().toISOString(),
+      },
     ];
 
-    const receivedBulk = [];
+    const bulkBroadcasts = waitForFrames(
+      client,
+      bulkRecords.length,
+      (frame) => frame.type === 'telemetry' &&
+        bulkRecords.some(
+          (record) => record.sensorId === frame.payload?.sensorId
+        )
+    );
 
-    const bulkEventsReceived = new Promise((resolve) => {
-      const handler = (record) => {
-        receivedBulk.push(record);
+    const bulkAcks = waitForFrames(
+      client,
+      bulkRecords.length,
+      (frame) => frame.type === 'telemetry_ack'
+    );
 
-        if (receivedBulk.length === bulkRecords.length) {
-          client.off('telemetry:new', handler);
-          resolve();
-        }
-      };
+    for (const record of bulkRecords) {
+      client.send(JSON.stringify({
+        type: 'telemetry',
+        payload: record,
+      }));
+    }
 
-      client.on('telemetry:new', handler);
-    });
+    const [receivedBulk] = await Promise.all([
+      bulkBroadcasts,
+      bulkAcks,
+    ]);
 
-    bulkRecords.forEach(broadcastTelemetry);
+    assert.deepEqual(
+      receivedBulk.map((frame) => frame.payload.sensorId).sort(),
+      bulkRecords.map((record) => record.sensorId).sort()
+    );
 
-    await bulkEventsReceived;
-    assert.deepEqual(receivedBulk, bulkRecords);
+    const stats = gateway.getStats();
+
+    assert.equal(stats.accepted, 3);
+    assert.equal(stats.rejected, 0);
   } finally {
-    if (client) client.disconnect();
+    if (client && client.readyState === WebSocket.OPEN) {
+      client.close();
+      await once(client, 'close');
+    }
 
-    await new Promise((resolve) => socketServer.close(resolve));
+    await closeWebSocketGateway();
+
+    if (httpServer.listening) {
+      await new Promise((resolve) => httpServer.close(resolve));
+    }
   }
 });
-

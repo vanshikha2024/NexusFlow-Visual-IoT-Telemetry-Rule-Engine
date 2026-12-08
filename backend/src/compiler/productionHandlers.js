@@ -1,7 +1,7 @@
 import { defer, from } from 'rxjs';
 import { map, tap, mergeMap, takeLast, filter } from 'rxjs/operators';
 
-import { getTelemetryStream } from '../services/telemetrySocket.service.js';
+import { telemetryStreamService } from '../services/telemetryStream.service.js';
 import { telegramService } from '../services/telegram.service.js';
 import { webhookService } from '../services/webhook.service.js';
 import { telemetryService } from '../services/telemetry.service.js';
@@ -263,9 +263,8 @@ export const createAlertSink = (node, context, options = {}) => {
   );
 };
 
-
 /**
- * Continuous Socket.IO telemetry source.
+ * Continuous live telemetry source.
  * Receives live telemetry:new events and filters by sensorId.
  */
 
@@ -279,7 +278,7 @@ export const createLiveTelemetrySource = (node, context) => {
     node.data?.sensorId ||
     node.id;
 
-  return getTelemetryStream().pipe(
+  return telemetryStreamService.getStream().pipe(
     filter((event) => {
       const incomingSensorId =
         event?.metadata?.sensorId ||

@@ -1,5 +1,5 @@
+
 import { useCallback, useEffect, useState } from "react";
-import { io } from "socket.io-client";
 import { getSensorTelemetry } from "../services/api";
 
 const SENSOR_IDS = [
@@ -8,8 +8,8 @@ const SENSOR_IDS = [
   "demo-turbine-03",
 ];
 
-const SOCKET_URL =
-  import.meta.env.VITE_SOCKET_URL || "http://localhost:5000";
+const WS_URL =
+  import.meta.env.VITE_WS_URL || "ws://localhost:5000/ws";
 
 export default function useTelemetry() {
   const [sensors, setSensors] = useState([]);
@@ -35,10 +35,7 @@ export default function useTelemetry() {
               )
             : [];
 
-          return {
-            sensorId,
-            records: sortedRecords,
-          };
+          return { sensorId, records: sortedRecords };
         })
       );
 
@@ -51,6 +48,7 @@ export default function useTelemetry() {
     }
   }, []);
 
+  // Initial REST loading and periodic refresh.
   useEffect(() => {
     fetchTelemetry();
 
@@ -59,62 +57,103 @@ export default function useTelemetry() {
     return () => clearInterval(intervalId);
   }, [fetchTelemetry]);
 
+  // Native WebSocket connection with automatic reconnection.
   useEffect(() => {
-    const socket = io(SOCKET_URL, {
-      reconnection: true,
-      reconnectionAttempts: Infinity,
-      reconnectionDelay: 1000,
-    });
+    let socket;
+    let reconnectTimer;
+    let reconnectDelay = 1000;
+    let disposed = false;
 
-    socket.on("connect", () => {
-      setLiveConnected(true);
-    });
+    const connect = () => {
+      if (disposed) return;
 
-    socket.on("disconnect", () => {
-      setLiveConnected(false);
-    });
+      socket = new WebSocket(WS_URL);
 
-    socket.on("connect_error", (err) => {
-      console.error("Telemetry socket connection failed:", err.message);
-      setLiveConnected(false);
-    });
+      socket.onopen = () => {
+        console.log("Native telemetry WebSocket connected");
+        setLiveConnected(true);
+        reconnectDelay = 1000;
+      };
 
-    socket.on("telemetry:new", (record) => {
-      const sensorId =
-        record?.metadata?.sensorId || record?.sensorId;
+      socket.onmessage = (message) => {
+        try {
+          const frame = JSON.parse(message.data);
 
-      if (!sensorId || !SENSOR_IDS.includes(sensorId)) return;
+          if (frame.type !== "telemetry") return;
 
-      setSensors((currentSensors) =>
-        currentSensors.map((sensor) => {
-          if (sensor.sensorId !== sensorId) return sensor;
+          const record = frame.payload;
+          const sensorId =
+            record?.metadata?.sensorId || record?.sensorId;
 
-          const updatedRecords = [
-            record,
-            ...sensor.records.filter(
-              (existing) =>
-                existing._id !== record._id ||
-                !record._id
-            ),
-          ]
-            .sort(
-              (a, b) =>
-                new Date(b.timestamp).getTime() -
-                new Date(a.timestamp).getTime()
-            )
-            .slice(0, 100);
+          if (!sensorId || !SENSOR_IDS.includes(sensorId)) return;
 
-          return {
-            ...sensor,
-            records: updatedRecords,
-          };
-        })
-      );
-    });
+          setSensors((currentSensors) =>
+            currentSensors.map((sensor) => {
+              if (sensor.sensorId !== sensorId) return sensor;
+
+              const updatedRecords = [
+                record,
+                ...sensor.records.filter((existing) => {
+                  if (record._id && existing._id) {
+                    return existing._id !== record._id;
+                  }
+
+                  return !(
+                    existing.timestamp === record.timestamp &&
+                    existing.value === record.value
+                  );
+                }),
+              ]
+                .sort(
+                  (a, b) =>
+                    new Date(b.timestamp).getTime() -
+                    new Date(a.timestamp).getTime()
+                )
+                .slice(0, 100);
+
+              return {
+                ...sensor,
+                records: updatedRecords,
+              };
+            })
+          );
+        } catch (err) {
+          console.error("Invalid telemetry WebSocket message:", err);
+        }
+      };
+
+      socket.onerror = (err) => {
+        console.error("Telemetry WebSocket error:", err);
+        setLiveConnected(false);
+      };
+
+      socket.onclose = () => {
+        setLiveConnected(false);
+
+        if (disposed) return;
+
+        console.log(
+          `Telemetry WebSocket reconnecting in ${reconnectDelay}ms`
+        );
+
+        reconnectTimer = setTimeout(connect, reconnectDelay);
+        reconnectDelay = Math.min(reconnectDelay * 2, 10000);
+      };
+    };
+
+    connect();
 
     return () => {
-      socket.removeAllListeners();
-      socket.disconnect();
+      disposed = true;
+      clearTimeout(reconnectTimer);
+
+      if (socket) {
+        socket.onopen = null;
+        socket.onmessage = null;
+        socket.onerror = null;
+        socket.onclose = null;
+        socket.close();
+      }
     };
   }, []);
 

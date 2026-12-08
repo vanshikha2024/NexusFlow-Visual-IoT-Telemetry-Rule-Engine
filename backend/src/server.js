@@ -1,6 +1,9 @@
 import { createServer } from 'node:http';
 import app from './app.js';
-import { initializeTelemetrySocket } from './services/telemetrySocket.service.js';
+import {
+  attachWebSocketGateway,
+  closeWebSocketGateway,
+} from './websocket/index.js';
 import { env } from './config/env.js';
 import { connectDB, disconnectDB } from './config/db.js';
 import { logger } from './utils/logger.js';
@@ -11,7 +14,7 @@ const startServer = async () => {
   try {
     // Start Express HTTP listener
     server = createServer(app);
-    initializeTelemetrySocket(server);
+    attachWebSocketGateway(server);
 
     server.listen(env.PORT, () => {
       logger.info(
@@ -33,6 +36,7 @@ const startServer = async () => {
 // Graceful shutdown handling
 const gracefulShutdown = async (signal) => {
   logger.info(`Received ${signal}. Shutting down gracefully...`);
+  await closeWebSocketGateway();
 
   if (server) {
     server.close(async () => {
