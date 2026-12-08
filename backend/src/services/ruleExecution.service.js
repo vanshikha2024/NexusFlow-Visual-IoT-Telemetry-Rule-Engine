@@ -172,6 +172,23 @@ export class RuleExecutionService {
       `wf_runtime_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`;
     const workflowName = options.workflowName || parsedObj.name || 'Workflow';
 
+    // Avoid recreating active subscription if caller requested idempotent activation
+    if (options.ifNotActive === true && this.activePipelines.has(workflowId)) {
+      const existing = this.activePipelines.get(workflowId);
+      const hasClosedSub = existing.compiled?.context?.subscriptions?.some((s) => s.closed);
+      if (existing.compiled?.context && !existing.compiled.context.isDisposed && !hasClosedSub) {
+        return {
+          success: true,
+          alreadyActive: true,
+          workflowId,
+          workflowName: existing.workflowName,
+          sensorIds: Array.from(existing.sensorIds),
+          plan: existing.compiled.plan,
+          warnings: [],
+        };
+      }
+    }
+
     const executionContext = new ExecutionContext();
     let compiled;
 
@@ -226,6 +243,7 @@ export class RuleExecutionService {
       sensorIds,
       registeredAt: new Date().toISOString(),
       lastEvaluatedAt: null,
+      lastEvaluationStatus: null,
       eventsEvaluated: 0,
       alertsTriggered: 0,
     };
@@ -274,6 +292,22 @@ export class RuleExecutionService {
     }
 
     const cleanId = workflowId.trim();
+
+    if (options.ifNotActive === true && this.activePipelines.has(cleanId)) {
+      const existing = this.activePipelines.get(cleanId);
+      const hasClosedSub = existing.compiled?.context?.subscriptions?.some((s) => s.closed);
+      if (existing.compiled?.context && !existing.compiled.context.isDisposed && !hasClosedSub) {
+        return {
+          success: true,
+          alreadyActive: true,
+          workflowId: cleanId,
+          workflowName: existing.workflowName,
+          sensorIds: Array.from(existing.sensorIds),
+          plan: existing.compiled.plan,
+        };
+      }
+    }
+
     let workflow;
 
     try {
@@ -449,6 +483,21 @@ export class RuleExecutionService {
   }
 
   /**
+   * Counts total recorded operator/sink errors currently stored in an ExecutionContext.
+   *
+   * @param {ExecutionContext} context
+   * @returns {number}
+   */
+  _countContextErrors(context) {
+    if (!context || !(context.errors instanceof Map)) return 0;
+    let total = 0;
+    for (const errs of context.errors.values()) {
+      total += errs.length;
+    }
+    return total;
+  }
+
+  /**
    * Formats a raw sink alert payload from ExecutionContext into the Day 1
    * RuleExecutionResult contract expected by WebSocket subscribers and frontend canvas.
    *
@@ -459,6 +508,7 @@ export class RuleExecutionService {
    */
   _formatRuleExecutionResult(alert, entry, telemetryEvent) {
     const matchedCondition = alert.telemetry?.matchedCondition || null;
+    const ruleId = alert.telemetry?.ruleNodeId || null;
 
     return {
       executionId:
@@ -467,8 +517,11 @@ export class RuleExecutionService {
         `exec_${entry.workflowId}_${alert.nodeId || 'sink'}_${Date.now()}`,
       workflowId: entry.workflowId,
       workflowName: entry.workflowName,
+      ...(ruleId ? { ruleId } : {}),
+      actionId: alert.nodeId,
       nodeId: alert.nodeId,
       nodeType: alert.nodeType,
+      evaluationResult: true,
       status: alert.status || 'DISPATCHED_MOCK',
       ...(alert.recipient ? { recipient: alert.recipient } : {}),
       message:
@@ -494,6 +547,7 @@ export class RuleExecutionService {
    * @returns {{
    *   matchedWorkflows: number,
    *   alerts: Array<Object>,
+   *   evaluations: Array<Object>,
    *   evaluatedWorkflowIds: Array<string>,
    *   unknownWorkflow?: boolean,
    *   unknownSource?: boolean
@@ -506,6 +560,7 @@ export class RuleExecutionService {
       return {
         matchedWorkflows: 0,
         alerts: [],
+        evaluations: [],
         evaluatedWorkflowIds: [],
         unknownSource: true,
       };
@@ -534,6 +589,7 @@ export class RuleExecutionService {
       return {
         matchedWorkflows: 0,
         alerts: [],
+        evaluations: [],
         evaluatedWorkflowIds: [],
         unknownWorkflow: true,
       };
@@ -545,24 +601,59 @@ export class RuleExecutionService {
       return {
         matchedWorkflows: 0,
         alerts: [],
+        evaluations: [],
         evaluatedWorkflowIds: [],
         unknownSource: true,
       };
     }
 
     const triggeredResults = [];
+    const evaluations = [];
     const evaluatedWorkflowIds = [];
 
-    for (const entry of entries) {
-      const { context } = entry.compiled;
+    for (let entry of entries) {
+      let { context } = entry.compiled;
 
       if (!context || context.isDisposed) {
         logger.warn(`Skipping disposed ExecutionContext for workflow "${entry.workflowId}".`);
         continue;
       }
 
+      // If an RxJS Observable error terminated a sink subscription earlier, recover the pipeline cleanly
+      const hasClosedSub =
+        Array.isArray(context.subscriptions) &&
+        context.subscriptions.some((sub) => sub.closed);
+
+      if (hasClosedSub) {
+        logger.warn(
+          `Detected terminated Observable subscription on workflow "${entry.workflowId}"; recompiling pipeline for recovery.`
+        );
+        const recovered = this.registerWorkflow(entry.workflow, {
+          workflowId: entry.workflowId,
+          workflowName: entry.workflowName,
+        });
+        if (!recovered.success) {
+          this.stats.totalRuntimeErrors += 1;
+          evaluations.push({
+            workflowId: entry.workflowId,
+            workflowName: entry.workflowName,
+            sensorId,
+            triggered: false,
+            evaluationResult: false,
+            status: 'PIPELINE_ERROR',
+            alertCount: 0,
+            hasErrors: true,
+            timestamp: new Date().toISOString(),
+          });
+          continue;
+        }
+        entry = this.activePipelines.get(entry.workflowId);
+        context = entry.compiled.context;
+      }
+
       try {
         const beforeAlertCount = context.dispatchedAlerts.length;
+        const beforeErrorCount = this._countContextErrors(context);
 
         // Ensure sample carries canonical sensorId expected by dataSource.handler.js
         const sampleForPipeline =
@@ -570,12 +661,28 @@ export class RuleExecutionService {
 
         context.feed(sensorId, sampleForPipeline);
 
+        const afterErrorCount = this._countContextErrors(context);
+        const hadNewErrors = afterErrorCount > beforeErrorCount;
+        if (hadNewErrors) {
+          this.stats.totalRuntimeErrors += afterErrorCount - beforeErrorCount;
+        }
+
+        const evalTimestamp = new Date().toISOString();
         entry.eventsEvaluated += 1;
-        entry.lastEvaluatedAt = new Date().toISOString();
+        entry.lastEvaluatedAt = evalTimestamp;
         this.stats.totalMatchedDeliveries += 1;
         evaluatedWorkflowIds.push(entry.workflowId);
 
         const newRawAlerts = context.dispatchedAlerts.slice(beforeAlertCount);
+        const triggered = newRawAlerts.length > 0;
+        const evalStatus = triggered
+          ? 'RULE_TRIGGERED'
+          : hadNewErrors
+          ? 'EVALUATION_ERROR'
+          : 'RULE_NOT_MATCHED';
+
+        entry.lastEvaluationStatus = evalStatus;
+
         for (const rawAlert of newRawAlerts) {
           const formattedResult = this._formatRuleExecutionResult(
             rawAlert,
@@ -587,17 +694,43 @@ export class RuleExecutionService {
           triggeredResults.push(formattedResult);
           this.executionResults$.next(formattedResult);
         }
+
+        evaluations.push({
+          workflowId: entry.workflowId,
+          workflowName: entry.workflowName,
+          sensorId,
+          triggered,
+          evaluationResult: triggered,
+          status: evalStatus,
+          alertCount: newRawAlerts.length,
+          hasErrors: hadNewErrors,
+          timestamp: evalTimestamp,
+        });
       } catch (err) {
         this.stats.totalRuntimeErrors += 1;
+        entry.lastEvaluationStatus = 'PIPELINE_ERROR';
         logger.error(
           `Pipeline evaluation error for workflow "${entry.workflowId}" (sensor "${sensorId}"): ${err.message}`
         );
+        evaluations.push({
+          workflowId: entry.workflowId,
+          workflowName: entry.workflowName,
+          sensorId,
+          triggered: false,
+          evaluationResult: false,
+          status: 'PIPELINE_ERROR',
+          alertCount: 0,
+          hasErrors: true,
+          error: err.message,
+          timestamp: new Date().toISOString(),
+        });
       }
     }
 
     return {
       matchedWorkflows: evaluatedWorkflowIds.length,
       alerts: triggeredResults,
+      evaluations,
       evaluatedWorkflowIds,
     };
   }
@@ -620,6 +753,7 @@ export class RuleExecutionService {
       sensorIds: Array.from(entry.sensorIds),
       registeredAt: entry.registeredAt,
       lastEvaluatedAt: entry.lastEvaluatedAt,
+      lastEvaluationStatus: entry.lastEvaluationStatus,
       eventsEvaluated: entry.eventsEvaluated,
       alertsTriggered: entry.alertsTriggered,
     };

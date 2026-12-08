@@ -14,6 +14,9 @@ export const normalizeTelemetry = (sample, defaultSensorId = 'default-sensor') =
   }
 
   if (typeof sample === 'number') {
+    if (!isFinite(sample)) {
+      throw new Error(`Telemetry sample contains non-finite numeric value: ${sample}`);
+    }
     return {
       sensorId: defaultSensorId,
       value: sample,
@@ -23,9 +26,16 @@ export const normalizeTelemetry = (sample, defaultSensorId = 'default-sensor') =
 
   if (typeof sample === 'object') {
     const sensorId = sample.sensorId || sample.id || defaultSensorId;
-    const value = typeof sample.value === 'number' ? sample.value : Number(sample.value);
+    const rawVal = sample.value;
+    const isInvalidType =
+      rawVal === null ||
+      rawVal === undefined ||
+      rawVal === '' ||
+      typeof rawVal === 'boolean' ||
+      typeof rawVal === 'object';
+    const value = typeof rawVal === 'number' ? rawVal : Number(rawVal);
 
-    if (isNaN(value)) {
+    if (isInvalidType || isNaN(value) || !isFinite(value)) {
       throw new Error(`Telemetry sample contains non-numeric value: ${JSON.stringify(sample)}`);
     }
 

@@ -44,9 +44,15 @@ export const createMovingAverageOperator = (node, context = null, options = {}) 
           try {
             const rawVal =
               typeof event === 'object' && event !== null ? event.value : event;
+            const isInvalidType =
+              rawVal === null ||
+              rawVal === undefined ||
+              rawVal === '' ||
+              typeof rawVal === 'boolean' ||
+              typeof rawVal === 'object';
             const numericVal = typeof rawVal === 'number' ? rawVal : Number(rawVal);
 
-            if (isNaN(numericVal)) {
+            if (isInvalidType || isNaN(numericVal) || !isFinite(numericVal)) {
               const err = new Error(
                 `Moving average node "${node?.id}" received non-numeric value: ${JSON.stringify(rawVal)}`
               );

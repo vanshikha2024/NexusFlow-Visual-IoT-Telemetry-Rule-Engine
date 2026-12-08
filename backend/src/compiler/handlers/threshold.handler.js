@@ -80,9 +80,15 @@ export const createThresholdOperator = (node, context = null, options = {}) => {
           try {
             const rawVal =
               typeof event === 'object' && event !== null ? event.value : event;
+            const isInvalidType =
+              rawVal === null ||
+              rawVal === undefined ||
+              rawVal === '' ||
+              typeof rawVal === 'boolean' ||
+              typeof rawVal === 'object';
             const numericVal = typeof rawVal === 'number' ? rawVal : Number(rawVal);
 
-            if (isNaN(numericVal)) {
+            if (isInvalidType || isNaN(numericVal) || !isFinite(numericVal)) {
               const err = new Error(
                 `Threshold node "${node?.id}" cannot compare non-numeric value: ${JSON.stringify(rawVal)}`
               );
@@ -97,6 +103,7 @@ export const createThresholdOperator = (node, context = null, options = {}) => {
                 typeof event === 'object' && event !== null
                   ? {
                       ...event,
+                      ruleNodeId: node?.id || null,
                       thresholdPassed: true,
                       matchedCondition: {
                         operator,
@@ -106,6 +113,7 @@ export const createThresholdOperator = (node, context = null, options = {}) => {
                     }
                   : {
                       value: numericVal,
+                      ruleNodeId: node?.id || null,
                       thresholdPassed: true,
                       matchedCondition: {
                         operator,

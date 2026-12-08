@@ -242,6 +242,7 @@ export class TelemetryStreamService {
     // 2. Dispatch to registered in-memory rule evaluators (without blocking on DB)
     let matchedWorkflows = 0;
     const alerts = [];
+    const evaluations = [];
 
     for (const [evaluatorId, evaluatorFn] of this.ruleEvaluators.entries()) {
       try {
@@ -252,6 +253,9 @@ export class TelemetryStreamService {
           }
           if (Array.isArray(evalResult.alerts) && evalResult.alerts.length > 0) {
             alerts.push(...evalResult.alerts);
+          }
+          if (Array.isArray(evalResult.evaluations) && evalResult.evaluations.length > 0) {
+            evaluations.push(...evalResult.evaluations);
           }
         }
       } catch (err) {
@@ -288,6 +292,7 @@ export class TelemetryStreamService {
       errors: [],
       matchedWorkflows,
       alerts,
+      evaluations,
       persisted,
     };
   }

@@ -214,6 +214,7 @@ export class TelemetryWebSocketGateway {
         remoteAddress,
         isAlive: true,
         subscribedWorkflows: new Set(),
+        messageQueue: Promise.resolve(),
       };
 
       this.clients.set(connectionId, clientState);
@@ -236,14 +237,16 @@ export class TelemetryWebSocketGateway {
       });
 
       ws.on('message', (rawData) => {
-        this._handleIncomingMessage(clientState, rawData).catch((err) => {
-          logger.error(`Unexpected WebSocket handler error for ${connectionId}: ${err.message}`);
-          safeSendJson(ws, {
-            type: 'error',
-            code: 'INTERNAL_ERROR',
-            message: 'Internal error processing WebSocket message.',
+        clientState.messageQueue = clientState.messageQueue
+          .then(() => this._handleIncomingMessage(clientState, rawData))
+          .catch((err) => {
+            logger.error(`Unexpected WebSocket handler error for ${connectionId}: ${err.message}`);
+            safeSendJson(ws, {
+              type: 'error',
+              code: 'INTERNAL_ERROR',
+              message: 'Internal error processing WebSocket message.',
+            });
           });
-        });
       });
 
       ws.on('close', (code, reasonBuffer) => {

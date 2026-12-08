@@ -165,15 +165,18 @@ interface RuleExecutionResult {
   executionId: string;            // Unique execution identifier (e.g. "exec_wf1_node3_1732550400000")
   workflowId: string;             // Active workflow ID
   workflowName: string;           // Human-readable workflow title
-  nodeId: string;                 // Triggering Action Sink node ID (e.g. "sms_sink")
+  ruleId?: string;                // Triggering rule/threshold node ID (e.g. "rule_thresh")
+  actionId: string;               // Triggered action sink node ID (e.g. "sms_sink")
+  nodeId: string;                 // Triggered Action Sink node ID (alias of actionId)
   nodeType: string;               // Action type (e.g. "smsAlert", "webhook")
+  evaluationResult: true;         // Explicit rule evaluation outcome
   status: 'DISPATCHED_MOCK';      // Execution status (mock alert in Week 3)
-  recipient: string;              // Target notification recipient (e.g. "+15550199")
+  recipient?: string;             // Target notification recipient (e.g. "+15550199")
   message: string;                // Formatted emergency message
   timestamp: string;              // ISO 8601 timestamp
   sensorId: string;               // Triggering sensor identifier
   sampleValue: number;            // Current metric value triggering alert
-  movingAverage?: number;         // Computed sliding-window average (if movingAverage node used)
+  movingAverage?: number | null;  // Computed sliding-window average (if movingAverage node used)
   condition?: {
     operator: string;             // e.g. ">"
     threshold: number;            // e.g. 80.0
@@ -269,7 +272,7 @@ sensorSubscriptions: Map<sensorId, Set<workflowId>>
 | **Day 1** | **Audit & Architecture** *(Completed)* | Baseline audit (152/152 passing), gap identification, live execution architecture, event contracts, documentation. |
 | **Day 2** | **WebSocket Gateway** *(Completed)* | Single-server `ws` gateway (`WS /ws/telemetry` & `/ws`), frame & telemetry validation, `TelemetryStreamService` separation, heartbeat & tests. |
 | **Day 3** | **Workflow Runtime Manager** *(Completed)* | Implemented `RuleExecutionService` (`ruleExecution.service.js`), active compiled pipeline registry, $O(1)$ `sensorId` routing index, lifecycle sync, and live WebSocket-to-RxJS execution tests. |
-| **Day 4** | **Live Telemetry Dispatch** | Wire incoming WebSocket telemetry to `WorkflowRuntimeManager.dispatchTelemetry()`, feeding live events into active RxJS pipelines. |
+| **Day 4** | **Live Telemetry Dispatch & Rule Evaluation** *(Completed)* | Continuous in-memory RxJS evaluation (`RULE_TRIGGERED` / `RULE_NOT_MATCHED` / `EVALUATION_ERROR`), per-client FIFO ordering, strict operator input validation, Observable error auto-recovery, reproducible demo (`backend/scripts/demo-live-evaluation.js`). |
 | **Day 5** | **End-to-End Live Execution Testing** | Full integration tests: live telemetry streaming -> RxJS moving average -> threshold evaluation -> real-time alert broadcast. |
 
 ---

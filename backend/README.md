@@ -194,8 +194,11 @@ npm test
 # Run performance benchmark suite
 npm run benchmark
 
-# Run compiler, WebSocket, and live rule execution unit tests
-node --test tests/compiler.handlers.test.js tests/logic.compiler.test.js tests/websocket.telemetry.test.js tests/rule.execution.test.js
+# Run compiler, WebSocket, and live rule evaluation tests
+node --test tests/compiler.handlers.test.js tests/logic.compiler.test.js tests/websocket.telemetry.test.js tests/rule.execution.test.js tests/live.evaluation.test.js
+
+# Run reproducible Day 4 live evaluation demo ([70, 75, 78, 82, 85, 90] -> 2 mock alerts)
+node scripts/demo-live-evaluation.js
 ```
 
 ---
