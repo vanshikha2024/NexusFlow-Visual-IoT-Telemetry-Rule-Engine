@@ -189,7 +189,11 @@ export class RuleExecutionService {
       }
     }
 
-    const executionContext = new ExecutionContext();
+    const pendingAlerts = [];
+    const executionContext = new ExecutionContext({
+      maxHistory: typeof options.maxHistory === 'number' ? options.maxHistory : 200,
+      onAlert: (alert) => pendingAlerts.push(alert),
+    });
     let compiled;
 
     try {
@@ -240,6 +244,7 @@ export class RuleExecutionService {
       status: parsedObj.status || 'active',
       workflow: parsedObj,
       compiled,
+      pendingAlerts,
       sensorIds,
       registeredAt: new Date().toISOString(),
       lastEvaluatedAt: null,
@@ -365,6 +370,52 @@ export class RuleExecutionService {
     this.activePipelines.delete(workflowId);
     logger.info(`Deactivated RxJS pipeline for workflow "${workflowId}"`);
     return true;
+  }
+
+  /**
+   * Explicit lifecycle helper: starts an active pipeline from a saved workflow ID or workflow object.
+   *
+   * @param {string|Object} workflowOrId
+   * @param {Object} [options={}]
+   * @returns {Promise<Object>}
+   */
+  async startWorkflow(workflowOrId, options = {}) {
+    if (typeof workflowOrId === 'string') {
+      return await this.activateWorkflowById(workflowOrId, options);
+    }
+    return this.registerWorkflow(workflowOrId, options);
+  }
+
+  /**
+   * Explicit lifecycle helper: stops and unsubscribes an active compiled workflow pipeline.
+   *
+   * @param {string} workflowId
+   * @returns {{ workflowId: string, stopped: boolean }}
+   */
+  stopWorkflow(workflowId) {
+    const stopped = this.deactivateWorkflow(workflowId);
+    return { workflowId, stopped };
+  }
+
+  /**
+   * Explicit lifecycle helper: atomically compiles and replaces an active workflow pipeline
+   * without leaving duplicate subscriptions or dropping the existing pipeline if replacement fails.
+   *
+   * @param {string|Object} workflowOrId
+   * @param {Object} [options={}]
+   * @returns {Promise<Object>}
+   */
+  async replaceWorkflow(workflowOrId, options = {}) {
+    if (typeof workflowOrId === 'string') {
+      return await this.activateWorkflowById(workflowOrId, {
+        ...options,
+        ifNotActive: false,
+      });
+    }
+    return this.registerWorkflow(workflowOrId, {
+      ...options,
+      ifNotActive: false,
+    });
   }
 
   /**
@@ -652,6 +703,9 @@ export class RuleExecutionService {
       }
 
       try {
+        if (Array.isArray(entry.pendingAlerts)) {
+          entry.pendingAlerts.length = 0;
+        }
         const beforeAlertCount = context.dispatchedAlerts.length;
         const beforeErrorCount = this._countContextErrors(context);
 
@@ -673,7 +727,9 @@ export class RuleExecutionService {
         this.stats.totalMatchedDeliveries += 1;
         evaluatedWorkflowIds.push(entry.workflowId);
 
-        const newRawAlerts = context.dispatchedAlerts.slice(beforeAlertCount);
+        const newRawAlerts = Array.isArray(entry.pendingAlerts)
+          ? entry.pendingAlerts.splice(0, entry.pendingAlerts.length)
+          : context.dispatchedAlerts.slice(beforeAlertCount);
         const triggered = newRawAlerts.length > 0;
         const evalStatus = triggered
           ? 'RULE_TRIGGERED'
@@ -770,6 +826,21 @@ export class RuleExecutionService {
       list.push(this.getActiveWorkflow(id));
     }
     return list;
+  }
+
+  /**
+   * Resets cumulative diagnostic counters (useful for test isolation).
+   */
+  resetStats() {
+    this.stats = {
+      totalEvaluations: 0,
+      totalMatchedDeliveries: 0,
+      totalAlertsTriggered: 0,
+      totalCompilationFailures: 0,
+      totalUnknownWorkflows: 0,
+      totalUnknownSources: 0,
+      totalRuntimeErrors: 0,
+    };
   }
 
   /**

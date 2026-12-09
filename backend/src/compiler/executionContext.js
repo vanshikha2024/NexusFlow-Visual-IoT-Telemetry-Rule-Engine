@@ -9,6 +9,11 @@ import { Subject } from 'rxjs';
 export class ExecutionContext {
   constructor(options = {}) {
     this.contextId = options.contextId || `ctx_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
+    this.maxHistory =
+      typeof options.maxHistory === 'number' && options.maxHistory >= 0
+        ? options.maxHistory
+        : Infinity;
+    this.onAlert = typeof options.onAlert === 'function' ? options.onAlert : null;
     this.sensorSubjects = new Map();
     this.dispatchedAlerts = [];
     this.emissions = new Map(); // nodeId -> Array<any>
@@ -51,7 +56,14 @@ export class ExecutionContext {
    * @param {Object} alert
    */
   recordAlert(alert) {
+    if (this.onAlert) {
+      this.onAlert(alert);
+    }
+    if (this.maxHistory === 0) return;
     this.dispatchedAlerts.push(alert);
+    if (Number.isFinite(this.maxHistory) && this.dispatchedAlerts.length > this.maxHistory) {
+      this.dispatchedAlerts.shift();
+    }
   }
 
   /**
@@ -77,11 +89,15 @@ export class ExecutionContext {
    * @param {any} item
    */
   recordEmission(nodeId, item) {
-    if (!nodeId) return;
+    if (!nodeId || this.maxHistory === 0) return;
     if (!this.emissions.has(nodeId)) {
       this.emissions.set(nodeId, []);
     }
-    this.emissions.get(nodeId).push(item);
+    const list = this.emissions.get(nodeId);
+    list.push(item);
+    if (Number.isFinite(this.maxHistory) && list.length > this.maxHistory) {
+      list.shift();
+    }
   }
 
   /**
@@ -122,7 +138,11 @@ export class ExecutionContext {
       error instanceof Error
         ? { message: error.message, stack: error.stack }
         : { message: String(error) };
-    this.errors.get(id).push(errObj);
+    const errList = this.errors.get(id);
+    errList.push(errObj);
+    if (Number.isFinite(this.maxHistory) && errList.length > this.maxHistory) {
+      errList.shift();
+    }
   }
 
   /**

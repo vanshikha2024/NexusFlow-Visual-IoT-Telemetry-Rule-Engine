@@ -273,7 +273,7 @@ sensorSubscriptions: Map<sensorId, Set<workflowId>>
 | **Day 2** | **WebSocket Gateway** *(Completed)* | Single-server `ws` gateway (`WS /ws/telemetry` & `/ws`), frame & telemetry validation, `TelemetryStreamService` separation, heartbeat & tests. |
 | **Day 3** | **Workflow Runtime Manager** *(Completed)* | Implemented `RuleExecutionService` (`ruleExecution.service.js`), active compiled pipeline registry, $O(1)$ `sensorId` routing index, lifecycle sync, and live WebSocket-to-RxJS execution tests. |
 | **Day 4** | **Live Telemetry Dispatch & Rule Evaluation** *(Completed)* | Continuous in-memory RxJS evaluation (`RULE_TRIGGERED` / `RULE_NOT_MATCHED` / `EVALUATION_ERROR`), per-client FIFO ordering, strict operator input validation, Observable error auto-recovery, reproducible demo (`backend/scripts/demo-live-evaluation.js`). |
-| **Day 5** | **End-to-End Live Execution Testing** | Full integration tests: live telemetry streaming -> RxJS moving average -> threshold evaluation -> real-time alert broadcast. |
+| **Day 5** | **End-to-End Live Execution Audit** *(Completed)* | Workflow runtime start/stop/replace controls & REST endpoints, bounded `ExecutionContext` history (`maxHistory`), multi-device 400-msg integration audit, 2,000-msg sustained live benchmark (`1,815.58 events/sec`, `0` errors), Week 3 completion audit. |
 
 ---
 

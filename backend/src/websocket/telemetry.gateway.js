@@ -465,6 +465,24 @@ export class TelemetryWebSocketGateway {
   }
 
   /**
+   * Removes stale workflow subscription references across connected clients
+   * (e.g. when a workflow is deleted).
+   *
+   * @param {string} workflowId
+   * @returns {number} Number of client subscriptions removed
+   */
+  pruneWorkflowSubscriptions(workflowId) {
+    if (!workflowId) return 0;
+    let removed = 0;
+    for (const client of this.clients.values()) {
+      if (client.subscribedWorkflows.delete(workflowId)) {
+        removed += 1;
+      }
+    }
+    return removed;
+  }
+
+  /**
    * Returns current gateway connection & throughput statistics.
    */
   getStats() {

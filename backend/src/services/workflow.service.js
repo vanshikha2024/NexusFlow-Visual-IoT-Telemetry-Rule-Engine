@@ -1,5 +1,6 @@
 import { workflowRepository } from '../repositories/workflow.repository.js';
 import { ruleExecutionService } from './ruleExecution.service.js';
+import { getWebSocketGateway } from '../websocket/index.js';
 import { ApiError } from '../utils/apiError.js';
 import { logger } from '../utils/logger.js';
 import { validateGraph, resolveGraphDependencies } from '../graph/index.js';
@@ -105,6 +106,7 @@ export class WorkflowService {
 
     const success = await this.repo.deleteWorkflowById(id);
     this.runtimeService?.syncWorkflowLifecycle?.(null, 'delete', id);
+    getWebSocketGateway()?.pruneWorkflowSubscriptions?.(id);
     logger.info(`Deleted workflow ID: ${id}`);
     return { id, deleted: success };
   }

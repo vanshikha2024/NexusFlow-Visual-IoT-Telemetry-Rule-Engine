@@ -1,4 +1,5 @@
 import { workflowService } from '../services/workflow.service.js';
+import { ruleExecutionService } from '../services/ruleExecution.service.js';
 import { ApiResponse } from '../utils/apiResponse.js';
 import { asyncHandler } from '../utils/asyncHandler.js';
 import { validateGraph, resolveGraphDependencies } from '../graph/index.js';
@@ -223,6 +224,107 @@ export const resolveSavedWorkflowDependencies = asyncHandler(async (req, res) =>
     res,
     serializePlan(result.plan),
     `Dependencies for workflow "${workflow.name}" resolved successfully.`,
+    200
+  );
+});
+
+/**
+ * List all active workflow pipelines running in memory.
+ * GET /api/workflows/runtime/active
+ */
+export const listActiveRuntimeWorkflows = asyncHandler(async (req, res) => {
+  const workflows = ruleExecutionService.listActiveWorkflows();
+  const stats = ruleExecutionService.getStats();
+  return ApiResponse.success(
+    res,
+    { workflows, stats },
+    `Retrieved ${workflows.length} active runtime workflows`
+  );
+});
+
+/**
+ * Compile and start an active RxJS pipeline for a saved workflow.
+ * POST /api/workflows/:id/start
+ */
+export const startRuntimeWorkflow = asyncHandler(async (req, res) => {
+  const { id } = req.params;
+  const workflow = await workflowService.getWorkflowById(id);
+  const result = await ruleExecutionService.startWorkflow(workflow, {
+    workflowId: id,
+    ifNotActive: req.query.ifNotActive === 'true',
+  });
+
+  if (!result.success) {
+    return res.status(400).json({
+      success: false,
+      statusCode: 400,
+      message: `Failed to start runtime pipeline for workflow "${workflow.name}".`,
+      errors: result.errors,
+    });
+  }
+
+  return ApiResponse.success(
+    res,
+    {
+      ...result,
+      activeWorkflow: ruleExecutionService.getActiveWorkflow(id),
+    },
+    `Runtime pipeline started for workflow "${workflow.name}"`,
+    200
+  );
+});
+
+/**
+ * Stop and dispose an active RxJS pipeline by workflow ID.
+ * POST /api/workflows/:id/stop
+ */
+export const stopRuntimeWorkflow = asyncHandler(async (req, res) => {
+  const { id } = req.params;
+  const result = ruleExecutionService.stopWorkflow(id);
+  return ApiResponse.success(
+    res,
+    result,
+    result.stopped
+      ? `Runtime pipeline stopped for workflow "${id}"`
+      : `Workflow "${id}" was not active in runtime`
+  );
+});
+
+/**
+ * Atomically compile and replace an active workflow pipeline.
+ * POST /api/workflows/:id/replace
+ */
+export const replaceRuntimeWorkflow = asyncHandler(async (req, res) => {
+  const { id } = req.params;
+  const hasCustomGraph =
+    req.body &&
+    typeof req.body === 'object' &&
+    Array.isArray(req.body.nodes);
+
+  const workflowToCompile = hasCustomGraph
+    ? { ...req.body, id }
+    : await workflowService.getWorkflowById(id);
+
+  const result = await ruleExecutionService.replaceWorkflow(workflowToCompile, {
+    workflowId: id,
+  });
+
+  if (!result.success) {
+    return res.status(400).json({
+      success: false,
+      statusCode: 400,
+      message: `Failed to replace runtime pipeline for workflow "${id}".`,
+      errors: result.errors,
+    });
+  }
+
+  return ApiResponse.success(
+    res,
+    {
+      ...result,
+      activeWorkflow: ruleExecutionService.getActiveWorkflow(id),
+    },
+    `Runtime pipeline replaced for workflow "${id}"`,
     200
   );
 });

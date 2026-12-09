@@ -1,10 +1,10 @@
 # NexusFlow Backend API & Stream Processing Engine
 
 **Project:** NexusFlow – Visual IoT Telemetry Rule Engine  
-**Service:** Node.js / Express / RxJS Backend Core  
+**Service:** Node.js / Express / RxJS / WebSocket Backend Core  
 **Author / Backend Lead:** Ankit Singh (`teamleader2`)  
 **Version:** 0.1.0  
-**Phase:** Weeks 1–2 (Days 1–10) Review & Integration  
+**Phase:** Week 3 Complete (Live WebSocket Telemetry → RxJS Rule Evaluation Integration)  
 
 ---
 
@@ -101,11 +101,15 @@ Configuration is managed via `backend/src/config/env.js`, loading from `.env` wi
 * **`PUT /api/workflows/:id`**: Update workflow nodes/edges; automatically bumps `version` (+1) and preserves layout coordinates.
 * **`DELETE /api/workflows/:id`**: Delete a workflow document.
 
-### 3.4 Graph Validation & Dependency Resolution Endpoints
+### 3.4 Graph Validation, Dependency Resolution & Runtime Lifecycle Endpoints
 * **`POST /api/workflows/validate`**: Static compile-time AST validation of a submitted graph (detects cycles, invalid types, dangling edges, and disconnected nodes).
 * **`GET /api/workflows/:id/validate`**: Validate a stored workflow from database.
 * **`POST /api/workflows/resolve`**: Compiles validated nodes and edges into active adjacency lists, Kahn's topological sort, and execution stages.
 * **`GET /api/workflows/:id/resolve`**: Resolve dependencies for a stored workflow.
+* **`GET /api/workflows/runtime/active`**: List all active compiled RxJS pipelines in memory with evaluation stats.
+* **`POST /api/workflows/:id/start`**: Compile and activate a saved workflow pipeline in memory.
+* **`POST /api/workflows/:id/stop`**: Stop and unsubscribe an active workflow pipeline.
+* **`POST /api/workflows/:id/replace`**: Atomically compile and replace an active workflow pipeline without duplicate subscriptions.
 
 ### 3.5 WebSocket Live Telemetry Endpoint (Week 3 Days 2–3)
 * **Connection URL**: `ws://localhost:5000/ws/telemetry` (alias `/ws` also accepted on the same Express HTTP server port)
@@ -181,21 +185,46 @@ Executed on AMD Ryzen 5 5500U (12 cores @ 2.1GHz), 8GB RAM, Node.js v22.18.0:
 * **Record Accounting**: 100% precision. 0 unaccounted records across all load scenarios.
 * **Memory Stability**: RSS increased by only +1.21 MB during a 5,000-record max-batch burst, with automatic V8 garbage collection reclaim immediately following execution.
 
+### 5.3 Week 3 Sustained Live WebSocket + RxJS Rule Evaluation Benchmark
+Executed with `npm run benchmark:live` (`2,000` live WebSocket messages across `4` concurrent devices and `4` active compiled RxJS workflows on AMD Ryzen 5 5500U, Node.js v22.18.0):
+
+| Metric | Measured Result |
+| :--- | :--- |
+| **Telemetry Events Received** | `2,000` |
+| **Rule Evaluations Completed** | `2,000` |
+| **Rule Triggers Generated (`rule_execution`)** | `1,096` (all `1,096` received by listener client) |
+| **Processing Errors** | `0` |
+| **Sustained Duration** | `1,101.57 ms` |
+| **Throughput** | `1,815.58 events/sec` (`1,815.58 rule evals/sec`) |
+| **WS Ack Latency (Min / Avg / p50 / p95 / p99 / Max)** | `0.911 / 2.19 / 1.733 / 4.785 / 8.358 / 35.806 ms` |
+| **Heap Memory (Before → Peak / After)** | `29.7 MB → 37.92 MB / 37.92 MB` |
+| **RSS Memory (Before → Peak → After)** | `77.73 MB → 96.20 MB → 93.50 MB` |
+
 ---
 
-## 6. Testing Suite
+## 6. Local Setup & Testing Suite
 
-The backend features automated tests across all 14 test suites covering controllers, repositories, validators, parser, topological resolver, and the RxJS compiler:
+### Setup & Running
+```bash
+cd backend
+npm install
+cp .env.example .env   # Configure PORT, MONGODB_URI, WS_PATH, etc.
+npm start              # Starts Express REST API + WebSocket gateway on PORT 5000
+```
 
+### Test & Benchmark Commands
 ```bash
 # Run complete test suite
 npm test
 
-# Run performance benchmark suite
+# Run REST ingestion benchmark
 npm run benchmark
 
+# Run Week 3 live WebSocket + RxJS rule evaluation benchmark
+npm run benchmark:live
+
 # Run compiler, WebSocket, and live rule evaluation tests
-node --test tests/compiler.handlers.test.js tests/logic.compiler.test.js tests/websocket.telemetry.test.js tests/rule.execution.test.js tests/live.evaluation.test.js
+node --test tests/compiler.handlers.test.js tests/logic.compiler.test.js tests/websocket.telemetry.test.js tests/rule.execution.test.js tests/live.evaluation.test.js tests/live.integration.audit.test.js
 
 # Run reproducible Day 4 live evaluation demo ([70, 75, 78, 82, 85, 90] -> 2 mock alerts)
 node scripts/demo-live-evaluation.js
@@ -205,23 +234,25 @@ node scripts/demo-live-evaluation.js
 
 ## 7. Known Limitations & Technical Debt
 
-1. **Simulated Alert Sinks**: SMS (`smsAlert`), Webhook, and Email notification sinks are mock implementations recording `RuleExecutionResult` (`isMock: true`). Production Twilio/carrier adapters belong to the alerting integration phase.
-3. **Database DDL Isolation**: The backend uses an adaptive Time-Series integration contract awaiting teammate Rishi's final MongoDB collection creation scripts.
-4. **Frontend Decoupling**: The backend supports the agreed visual JSON schema, but full end-to-end integration with Vanshika's React Flow canvas is scheduled for subsequent sprints.
+1. **Simulated Alert Sinks (Week 4 Pending)**: SMS (`smsAlert`), Webhook, and Email notification sinks are mock implementations recording `RuleExecutionResult` (`isMock: true`, `status: 'DISPATCHED_MOCK'`). Real Twilio SMS and outbound HTTP webhook dispatch belong to Week 4.
+2. **Database DDL Coordination (Rishi)**: The backend uses an adaptive Time-Series integration contract (`DATABASE_INTEGRATION_CONTRACT.md`); live MongoDB cluster verification with Rishi remains pending.
+3. **Frontend Canvas Integration (Vanshika)**: React Flow dashboard & real-time UI charting components (Recharts/Chart.js) are on the frontend track and not yet wired end-to-end against a deployed backend.
+4. **Live WebSocket Raw Telemetry Fan-Out Option**: Incoming WebSocket `telemetry` frames currently return `telemetry_ack` to the sender and broadcast `rule_execution` frames; raw `{ type: 'telemetry' }` fan-out for passive UI gauges can be added once frontend confirms subscription preferences.
 
 ---
 
-## 8. Remaining Integration Work (Weeks 3 & 4)
+## 8. Remaining Integration Work (Week 4)
 
 Detailed live execution architecture and event schemas are documented in [LIVE_EXECUTION_ARCHITECTURE.md](../LIVE_EXECUTION_ARCHITECTURE.md).
 
-### Week 3: Real-Time Stream Execution & Alert Adapters
-- Integrate WebSocket gateway server (`ws`) to broadcast live telemetry from data sources to compiled RxJS pipelines.
-- Wire compiled action sinks to production notification providers (Twilio for SMS, SendGrid for Email, webhook dispatchers).
-- Implement historical telemetry replay harness to test rule execution against past sensor data.
+### Week 3 *(Completed)*:
+- WebSocket telemetry gateway (`WS /ws/telemetry` & `/ws`) attached to Express HTTP server.
+- `TelemetryStreamService` validation & `TelemetryEvent` normalization decoupled from MongoDB REST ingestion.
+- `RuleExecutionService` active pipeline registry, $O(1)$ `sensorId` routing, runtime start/stop/replace controls, and continuous RxJS rule evaluation.
 
-### Week 4: Full System Integration & Production Hardening
-- Complete bidirectional integration between Vanshika's React Flow frontend and the backend RxJS compiler.
-- Visual node execution state feedback (live data indicators, active thresholds, alert banners).
+### Week 4 *(Remaining)*:
+- Wire compiled action sinks to outbound notification providers (Twilio SMS, Email, outbound Webhooks).
+- Complete bidirectional integration with Vanshika's React Flow frontend canvas and live dashboards.
 - Production MongoDB cluster verification with Rishi.
+- Docker containerization and deployment verification.
 - Docker containerization and deployment verification.
