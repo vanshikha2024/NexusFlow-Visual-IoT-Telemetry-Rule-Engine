@@ -12,6 +12,7 @@ import { connectionError, validateWorkflow } from './utils/validate';
 import { toFlow, maxNodeNumber } from './utils/workflowMapper';
 import * as api from './utils/api';
 import { startSimulator } from './utils/simulator';
+import { buildGraph, ingest } from './utils/liveEngine';
 import useServerFeed from './hooks/useServerFeed';
 
 const nodeTypes = {
@@ -36,6 +37,9 @@ function Canvas() {
   const [dialog, setDialog] = useState(null);
   const [liveMode, setLiveMode] = useState('off'); // 'off' | 'demo' | 'server'
   const [readings, setReadings] = useState({});
+  const [engineTick, setEngineTick] = useState(0);
+  const engineState = useRef({});
+  const graphRef = useRef(null);
   const [notice, setNotice] = useState(null);
   const noticeTimer = useRef(null);
   const { screenToFlowPosition, getNodes, getEdges } = useReactFlow();
@@ -45,6 +49,9 @@ function Canvas() {
     () => validateWorkflow(nodes, edges, workflowName),
     [nodes, edges, workflowName]
   );
+  const graph = useMemo(() => buildGraph(nodes, edges), [nodes, edges]);
+  graphRef.current = graph;
+
    const displayNodes = useMemo(
     () => nodes.map((n) => ({
       ...n,
@@ -52,9 +59,10 @@ function Canvas() {
         ...n.data,
         issues: validation.byNode[n.id] ?? [],
         live: n.data.category === 'Data Source' ? readings[n.data.config?.sensorId] : undefined,
+        engine: engineState.current[n.id] ? { ...engineState.current[n.id] } : undefined,
       },
     })),
-    [nodes, validation, readings]
+    [nodes, validation, readings ,engineTick]
   );
 
   // ---- Live data: from the server WebSocket or the built-in demo simulator ----
@@ -62,6 +70,10 @@ function Canvas() {
     if (msg?.sensorId == null || typeof msg.value !== 'number') return;
     if (msg.type !== 'telemetry' && msg.type !== 'rule_execution') return;
     setReadings((r) => ({ ...r, [msg.sensorId]: { value: msg.value, timestamp: msg.timestamp } }));
+    if (msg.type === 'telemetry' && graphRef.current) {
+      ingest(graphRef.current, engineState.current, msg);
+      setEngineTick((t) => t + 1);
+    }
   }, []);
 
   const serverStatus = useServerFeed({
@@ -88,6 +100,7 @@ function Canvas() {
   const changeLiveMode = (mode) => {
     setLiveMode(mode);
     setReadings({});
+    engineState.current = {};
   };
   const selectedNode = displayNodes.find((n) => n.id === selectedId) ?? null;
 
