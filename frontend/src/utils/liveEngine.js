@@ -13,7 +13,8 @@ export function buildGraph(nodes, edges) {
   edges.forEach((e) => {
     if (byId[e.source] && byId[e.target]) (outgoing[e.source] ||= []).push(e.target);
   });
-  return { byId, outgoing };
+  const edgeIds = edges.filter((e) => byId[e.source] && byId[e.target]);
+  return { byId, outgoing, edgeIds };
 }
 
 export function compare(value, operator, limit) {

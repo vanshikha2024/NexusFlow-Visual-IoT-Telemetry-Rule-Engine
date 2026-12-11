@@ -38,6 +38,7 @@ function Canvas() {
   const [liveMode, setLiveMode] = useState('off'); // 'off' | 'demo' | 'server'
   const [readings, setReadings] = useState({});
   const [engineTick, setEngineTick] = useState(0);
+  const [glowing, setGlowing] = useState(() => new Set());
   const engineState = useRef({});
   const graphRef = useRef(null);
   const [notice, setNotice] = useState(null);
@@ -66,13 +67,26 @@ function Canvas() {
   );
 
   // ---- Live data: from the server WebSocket or the built-in demo simulator ----
-  const handleLiveEvent = useCallback((msg) => {
+    const handleLiveEvent = useCallback((msg) => {
     if (msg?.sensorId == null || typeof msg.value !== 'number') return;
     if (msg.type !== 'telemetry' && msg.type !== 'rule_execution') return;
     setReadings((r) => ({ ...r, [msg.sensorId]: { value: msg.value, timestamp: msg.timestamp } }));
     if (msg.type === 'telemetry' && graphRef.current) {
-      ingest(graphRef.current, engineState.current, msg);
+      const now = Date.now();
+      ingest(graphRef.current, engineState.current, msg, now);
       setEngineTick((t) => t + 1);
+      // Light up every wire whose source node emitted data on this reading.
+      const lit = graphRef.current.edgeIds.filter(
+        ({ source }) => engineState.current[source]?.emittedAt === now
+      ).map((e) => e.id);
+      if (lit.length) {
+        setGlowing((g) => new Set([...g, ...lit]));
+        setTimeout(() => setGlowing((g) => {
+          const next = new Set(g);
+          lit.forEach((id) => next.delete(id));
+          return next;
+        }), 900);
+      }
     }
   }, []);
 
@@ -102,6 +116,11 @@ function Canvas() {
     setReadings({});
     engineState.current = {};
   };
+  const displayEdges = useMemo(
+    () => edges.map((e) => (glowing.has(e.id) ? { ...e, className: 'wire-glow' } : e)),
+    [edges, glowing]
+  );
+
   const selectedNode = displayNodes.find((n) => n.id === selectedId) ?? null;
 
   const flash = (type, text) => {
@@ -271,7 +290,7 @@ function Canvas() {
       {notice && <div className={`notice ${notice.type}`}>{notice.text}</div>}
       <ReactFlow
         nodes={displayNodes}
-        edges={edges}
+        edges={displayEdges}
         nodeTypes={nodeTypes}
         onNodesChange={onNodesChange}
         onEdgesChange={onEdgesChange}
