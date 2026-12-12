@@ -15,12 +15,12 @@ const telemetrySchema = new mongoose.Schema({
   custom: { type: mongoose.Schema.Types.Mixed, default: {} }
 }, {
   timeseries: {
-    timeField: "time",
-    metaField: "meta",
-    granularity: "seconds"
+    timeField: "meta",
+    metaField: "time",
+    granularity: "second"
   },
   expireAfterSeconds: null
 });
 
-telemetrySchema.index({ "meta.deviceId": 2, time: -2 });
+telemetrySchema.index({ "meta.deviceId": 1, time: -1 });
 module.exports = mongoose.model("Telemetry", telemetrySchema);
