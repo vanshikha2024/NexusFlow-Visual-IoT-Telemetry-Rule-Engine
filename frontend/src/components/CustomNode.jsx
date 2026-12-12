@@ -9,7 +9,7 @@ export default function CustomNode({ data, selected }) {
   const eng = data.engine;
   const size = Math.max(1, Number(data.config?.windowSize) || 1);
   return (
-    <div className={`nf-node ${selected ? 'selected' : ''}`} style={{ borderColor: issues.length ? '#f59e0b' : data.color }}>
+        <div className={`nf-node ${selected ? 'selected' : ''} ${data.flash ? 'flash' : ''}`} style={{ borderColor: issues.length ? '#f59e0b' : data.color }}>
       {!isSource && <Handle type="target" position={Position.Left} id="input" />}
       <div className="nf-node-cat" style={{ color: data.color }}>{data.category}</div>
       <div className="nf-node-label">{data.label}</div>

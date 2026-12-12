@@ -6,8 +6,9 @@ import {
 import Sidebar from './components/Sidebar';
 import CustomNode from './components/CustomNode';
 import ConfigPanel from './components/ConfigPanel';
-import { serializeGraph } from './utils/serialize';
 import OpenDialog from './components/OpenDialog';
+import AlertStrip from './components/AlertStrip';
+import { serializeGraph } from './utils/serialize';
 import { connectionError, validateWorkflow } from './utils/validate';
 import { toFlow, maxNodeNumber } from './utils/workflowMapper';
 import * as api from './utils/api';
@@ -39,9 +40,11 @@ function Canvas() {
   const [readings, setReadings] = useState({});
   const [engineTick, setEngineTick] = useState(0);
   const [glowing, setGlowing] = useState(() => new Set());
+  const [flashing, setFlashing] = useState(() => new Set());
+  const [alerts, setAlerts] = useState([]);
+  const [notice, setNotice] = useState(null);
   const engineState = useRef({});
   const graphRef = useRef(null);
-  const [notice, setNotice] = useState(null);
   const noticeTimer = useRef(null);
   const { screenToFlowPosition, getNodes, getEdges } = useReactFlow();
 
@@ -53,28 +56,56 @@ function Canvas() {
   const graph = useMemo(() => buildGraph(nodes, edges), [nodes, edges]);
   graphRef.current = graph;
 
-   const displayNodes = useMemo(
+  const displayNodes = useMemo(
     () => nodes.map((n) => ({
       ...n,
       data: {
         ...n.data,
         issues: validation.byNode[n.id] ?? [],
+        flash: flashing.has(n.id),
         live: n.data.category === 'Data Source' ? readings[n.data.config?.sensorId] : undefined,
         engine: engineState.current[n.id] ? { ...engineState.current[n.id] } : undefined,
       },
     })),
-    [nodes, validation, readings ,engineTick]
+    [nodes, validation, readings, engineTick, flashing]
+  );
+
+  const displayEdges = useMemo(
+    () => edges.map((e) => (glowing.has(e.id) ? { ...e, className: 'wire-glow' } : e)),
+    [edges, glowing]
   );
 
   // ---- Live data: from the server WebSocket or the built-in demo simulator ----
-    const handleLiveEvent = useCallback((msg) => {
+  const handleLiveEvent = useCallback((msg) => {
     if (msg?.sensorId == null || typeof msg.value !== 'number') return;
     if (msg.type !== 'telemetry' && msg.type !== 'rule_execution') return;
     setReadings((r) => ({ ...r, [msg.sensorId]: { value: msg.value, timestamp: msg.timestamp } }));
     if (msg.type === 'telemetry' && graphRef.current) {
       const now = Date.now();
+      const actionIds = Object.values(graphRef.current.byId)
+        .filter((n) => n.category === 'Action Trigger').map((n) => n.id);
+      const before = Object.fromEntries(actionIds.map((id) => [id, engineState.current[id]?.triggered ?? 0]));
       ingest(graphRef.current, engineState.current, msg, now);
       setEngineTick((t) => t + 1);
+
+      // Detect alerts that fired on this reading: flash the node and log it.
+      const fired = actionIds.filter((id) => (engineState.current[id]?.triggered ?? 0) > before[id]);
+      if (fired.length) {
+        const time = new Date(now).toLocaleTimeString();
+        const newAlerts = fired.map((id) => ({
+          key: `${now}-${id}`,
+          time,
+          text: `${graphRef.current.byId[id].label} fired at ${msg.value}`,
+        }));
+        setAlerts((a) => [...newAlerts, ...a].slice(0, 5));
+        setFlashing((f) => new Set([...f, ...fired]));
+        setTimeout(() => setFlashing((f) => {
+          const next = new Set(f);
+          fired.forEach((id) => next.delete(id));
+          return next;
+        }), 1200);
+      }
+
       // Light up every wire whose source node emitted data on this reading.
       const lit = graphRef.current.edgeIds.filter(
         ({ source }) => engineState.current[source]?.emittedAt === now
@@ -115,11 +146,9 @@ function Canvas() {
     setLiveMode(mode);
     setReadings({});
     engineState.current = {};
+    setAlerts([]);
+    setFlashing(new Set());
   };
-  const displayEdges = useMemo(
-    () => edges.map((e) => (glowing.has(e.id) ? { ...e, className: 'wire-glow' } : e)),
-    [edges, glowing]
-  );
 
   const selectedNode = displayNodes.find((n) => n.id === selectedId) ?? null;
 
@@ -244,9 +273,7 @@ function Canvas() {
   };
 
   const saveGraph = () => {
-    if (!checkValid()) {
-      return;
-    }
+    if (!checkValid()) return;
     const json = serializeGraph(nodes, edges, workflowName);
     const text = JSON.stringify(json, null, 2);
     console.log(text);
@@ -257,7 +284,13 @@ function Canvas() {
     flash('success', 'Workflow saved as JSON.');
   };
 
-  const clearGraph = () => { setNodes([]); setEdges([]); setSelectedId(null); setWorkflowId(null); idCounter = 0; };
+  const clearGraph = () => {
+    setNodes([]);
+    setEdges([]);
+    setSelectedId(null);
+    setWorkflowId(null);
+    idCounter = 0;
+  };
 
   return (
     <>
@@ -273,8 +306,8 @@ function Canvas() {
           <option value="demo">Live: Demo data</option>
           <option value="server">Live: Server</option>
         </select>
-           {liveMode === 'demo' && <span className="badge ok">● Demo data</span>}
-           {liveMode === 'server' && (
+        {liveMode === 'demo' && <span className="badge ok">● Demo data</span>}
+        {liveMode === 'server' && (
           <span className={`badge ${serverStatus === 'open' ? 'ok' : 'warn'}`}>
             {serverStatus === 'open' ? '● Connected' : serverStatus === 'connecting' ? 'Connecting…' : '○ Offline'}
           </span>
@@ -288,6 +321,7 @@ function Canvas() {
         <button className="secondary" onClick={clearGraph}>New</button>
       </div>
       {notice && <div className={`notice ${notice.type}`}>{notice.text}</div>}
+      <AlertStrip alerts={alerts} />
       <ReactFlow
         nodes={displayNodes}
         edges={displayEdges}

@@ -8,7 +8,7 @@ const MAX_DEPTH = 50; // safety net in case a loaded workflow contains a loop
 
 export function buildGraph(nodes, edges) {
   const byId = {};
-  nodes.forEach((n) => { byId[n.id] = { id: n.id, type: n.type, category: n.data.category, config: n.data.config ?? {} }; });
+  nodes.forEach((n) => { byId[n.id] = { id: n.id, type: n.type, label: n.data.label, category: n.data.category, config: n.data.config ?? {} }; });
   const outgoing = {};
   edges.forEach((e) => {
     if (byId[e.source] && byId[e.target]) (outgoing[e.source] ||= []).push(e.target);
