@@ -266,6 +266,30 @@ export const DEFAULT_NODE_DEFINITIONS = {
       return errors;
     },
   },
+  liveMovingAverage: {
+    category: NODE_CATEGORIES.MATH_OPERATION,
+    label: 'Live Moving Average',
+    description: 'Computes a rolling average from continuous live telemetry readings',
+    validateConfig: (config = {}, node) => {
+      const errors = [];
+      const win = config.windowSize !== undefined
+        ? config.windowSize
+        : config.window;
+
+      if (
+        win === undefined ||
+        typeof win !== 'number' ||
+        !Number.isInteger(win) ||
+        win <= 0
+      ) {
+        errors.push(
+          `Live moving average node "${node.id}" requires a positive integer "windowSize".`
+        );
+      }
+
+      return errors;
+    },
+  },
   average: {
     category: NODE_CATEGORIES.MATH_OPERATION,
     label: 'Rolling Average Filter',

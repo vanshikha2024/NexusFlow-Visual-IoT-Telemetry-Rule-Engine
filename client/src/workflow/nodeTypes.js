@@ -16,6 +16,15 @@ export const nodeLibrary = [
     color: "#0ea5e9",
     icon: "droplets",
   },
+
+  {
+    type: "dataSource",
+    label: "Turbine Sensor",
+    description: "Read turbine sensor data",
+    category: "Data Sources",
+    color: "#0ea5e9",
+    icon: "gauge",
+  },
   {
     type: "math",
     label: "Moving Average",
@@ -40,14 +49,14 @@ export const nodeLibrary = [
     color: "#ef4444",
     icon: "message-square",
   },
-{
-  type: "action",
-  label: "Telegram Alert",
-  description: "Send a real Telegram notification",
-  category: "Actions",
-  color: "#229ED9",
-  icon: "send",
-},
+  {
+    type: "action",
+    label: "Telegram Alert",
+    description: "Send a real Telegram notification",
+    category: "Actions",
+    color: "#ef4444",
+    icon: "send",
+  },
   {
     type: "action",
     label: "Webhook",
@@ -64,6 +73,10 @@ export const CONFIG_FIELDS = {
     { key: "unit", label: "Unit", input: "text" },
   ],
   "Humidity Sensor": [
+    { key: "sensorId", label: "Sensor ID", input: "text" },
+    { key: "unit", label: "Unit", input: "text" },
+  ],
+  "Turbine Sensor": [
     { key: "sensorId", label: "Sensor ID", input: "text" },
     { key: "unit", label: "Unit", input: "text" },
   ],
