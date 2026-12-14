@@ -6,8 +6,12 @@ import {
   updateWorkflow,
   deleteWorkflow,
   executeWorkflow,
-validateWorkflowGraph,
+  validateWorkflowGraph,
   resolveWorkflowGraph,
+  listActiveRuntimeWorkflows,
+  startRuntimeWorkflow,
+  stopRuntimeWorkflow,
+  replaceRuntimeWorkflow,
 } from '../controllers/workflow.controller.js';
 import {
   validateCreateWorkflow,
@@ -28,6 +32,18 @@ router.post('/validate', validateWorkflowGraph);
 
 // POST /api/workflows/resolve - Resolve graph dependencies
 router.post('/resolve', resolveWorkflowGraph);
+
+// GET /api/workflows/runtime/active
+router.get('/runtime/active', listActiveRuntimeWorkflows);
+
+// POST /api/workflows/:id/start
+router.post('/:id/start', validateWorkflowId, startRuntimeWorkflow);
+
+// POST /api/workflows/:id/stop
+router.post('/:id/stop', validateWorkflowId, stopRuntimeWorkflow);
+
+// POST /api/workflows/:id/replace
+router.post('/:id/replace', validateWorkflowId, replaceRuntimeWorkflow);
 
 // GET /api/workflows/:id - Retrieve workflow by ID
 router.get('/:id', validateWorkflowId, getWorkflowById);

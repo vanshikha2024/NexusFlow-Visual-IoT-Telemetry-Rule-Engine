@@ -186,7 +186,8 @@ export class TelemetryWebSocketGateway {
     });
   }
 
-  handleMessage(socket, rawData) {
+
+  async handleMessage(socket, rawData) {
     this.stats.messagesReceived += 1;
 
     const frame = parseWebSocketFrame(rawData);
@@ -212,30 +213,55 @@ export class TelemetryWebSocketGateway {
       return;
     }
 
-    const result = telemetryStreamService.handleLiveTelemetry(
-      frame.payload
-    );
+    try {
+      const result = await telemetryStreamService.handleLiveTelemetry(
+        frame.payload,
+        {
+          clientId: this.clients.get(socket)?.connectionId,
+          channel: 'websocket',
+        }
+      );
 
-    if (!result.accepted) {
-      this.stats.rejected += 1;
+      if (!result.accepted) {
+        this.stats.rejected += 1;
+
+        safeSendJson(socket, {
+          type: 'error',
+          code: 'VALIDATION_ERROR',
+          errors: result.errors,
+        });
+
+        return;
+      }
+
+      this.stats.accepted += 1;
+
+      safeSendJson(socket, {
+        type: 'telemetry_ack',
+        sensorId: result.event.sensorId,
+        timestamp: result.event.timestamp,
+        matchedWorkflows: result.matchedWorkflows,
+      });
+
+      if (Array.isArray(result.alerts)) {
+        result.alerts.forEach((alert) => {
+          this.broadcastTelemetry({
+            type: 'rule_execution',
+            ...alert,
+          });
+        });
+      }
+    } catch (error) {
+      logger.error(`WebSocket telemetry handling failed: ${error.message}`);
 
       safeSendJson(socket, {
         type: 'error',
-        code: 'VALIDATION_ERROR',
-        errors: result.errors,
+        code: 'TELEMETRY_PROCESSING_ERROR',
+        message: 'Unable to process telemetry.',
       });
-
-      return;
     }
-
-    this.stats.accepted += 1;
-
-    safeSendJson(socket, {
-      type: 'telemetry_ack',
-      sensorId: result.event.sensorId,
-      timestamp: result.event.timestamp,
-    });
   }
+
 
   broadcastTelemetry(event) {
     const message = {

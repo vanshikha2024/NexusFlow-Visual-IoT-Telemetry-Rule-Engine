@@ -15,6 +15,9 @@ export class ExecutionContext {
     this.errors = new Map(); // nodeId -> Array<Error>
     this.subscriptions = [];
     this.isDisposed = false;
+    this.onAlert = typeof options.onAlert === 'function'
+      ? options.onAlert
+      : null;
   }
 
   /**
@@ -52,6 +55,7 @@ export class ExecutionContext {
    */
   recordAlert(alert) {
     this.dispatchedAlerts.push(alert);
+    this.onAlert?.(alert);
   }
 
   /**

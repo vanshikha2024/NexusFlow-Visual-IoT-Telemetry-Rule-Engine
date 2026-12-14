@@ -7,6 +7,7 @@ import {
 import { env } from './config/env.js';
 import { connectDB, disconnectDB } from './config/db.js';
 import { logger } from './utils/logger.js';
+import { ruleExecutionService } from './services/ruleExecution.service.js';
 
 let server;
 
@@ -24,18 +25,26 @@ const startServer = async () => {
     });
 
     // Initialize MongoDB connection
-    connectDB().catch((err) => {
-      logger.warn(`Initial MongoDB connection failed: ${err.message}`);
-    });
-  } catch (error) {
-    logger.error('Failed to start server:', error);
-    process.exit(1);
-  }
-};
+    connectDB()
+      .then(async (conn) => {
+        if (conn) {
+          const result = await ruleExecutionService.loadActiveWorkflows();
+          logger.info('Active workflows loaded:', result);
+        }
+      })
+      .catch((err) => {
+        logger.warn(`Initial MongoDB connection failed: ${err.message}`);
+      });
+      } catch (error) {
+        logger.error('Failed to start server:', error);
+        process.exit(1);
+      }
+    };
 
 // Graceful shutdown handling
 const gracefulShutdown = async (signal) => {
   logger.info(`Received ${signal}. Shutting down gracefully...`);
+  ruleExecutionService.stop();
   await closeWebSocketGateway();
 
   if (server) {
