@@ -107,6 +107,33 @@ export class WorkflowService {
     return updated;
   }
 
+
+async updateWorkflowStatus(id, status) {
+  const existing = await this.repo.findWorkflowById(id);
+
+  if (!existing) {
+    throw new ApiError(
+      404,
+      `Cannot update status of non-existent workflow with ID "${id}".`
+    );
+  }
+
+  const updated = await this.repo.updateWorkflowStatus(id, status);
+
+  if (!updated) {
+    throw new ApiError(
+      404,
+      `Workflow "${id}" was not found while updating its status.`
+    );
+  }
+
+  logger.info(
+    `Updated workflow "${updated.name}" status to "${status}" (ID: ${id})`
+  );
+
+  return updated;
+}
+
   /**
    * Deletes a workflow by its ID.
    *

@@ -312,6 +312,86 @@ export class WorkflowRepository {
     }
   }
 
+
+/**
+ * Updates workflow lifecycle status without changing its version.
+ * @param {string} id
+ * @param {'draft'|'active'|'paused'|'completed'|'archived'} status
+ * @returns {Promise<Object|null>}
+ */
+async updateWorkflowStatus(id, status) {
+  this._ensureDatabaseAvailable();
+
+  if (!id || typeof id !== 'string') return null;
+
+  const cleanId = id.trim();
+  const allowedStatuses = [
+    'draft',
+    'active',
+    'paused',
+    'completed',
+    'archived',
+  ];
+
+  if (!allowedStatuses.includes(status)) {
+    throw new ApiError(400, `Invalid workflow status: ${status}`);
+  }
+
+  try {
+    const now = new Date();
+
+    if (this._mockStore) {
+      const index = this._mockStore.findIndex(
+        (w) => w.id === cleanId || w._id === cleanId
+      );
+
+      if (index === -1) return null;
+
+      this._mockStore[index] = {
+        ...this._mockStore[index],
+        status,
+        updatedAt: now.toISOString(),
+      };
+
+      return this._formatDocument(this._mockStore[index]);
+    }
+
+    let filter = { _id: cleanId };
+
+    if (!mongoose.Types.ObjectId.isValid(cleanId)) {
+      filter = { $or: [{ id: cleanId }, { _id: cleanId }] };
+    }
+
+    const updatedDoc = await this.model
+      .findOneAndUpdate(
+        filter,
+        { $set: { status, updatedAt: now } },
+        { new: true, runValidators: true }
+      )
+      .lean();
+
+    return updatedDoc ? this._formatDocument(updatedDoc) : null;
+  } catch (err) {
+    if (
+      err.name === 'MongoServerSelectionError' ||
+      err.name === 'MongoNetworkError'
+    ) {
+      throw new ApiError(
+        503,
+        'Database service unavailable. Please retry later.'
+      );
+    }
+
+    if (err instanceof ApiError) throw err;
+
+    throw new ApiError(
+      500,
+      `Failed to update workflow status: ${err.message}`
+    );
+  }
+}
+
+
   /**
    * Deletes a workflow by its ID.
    *

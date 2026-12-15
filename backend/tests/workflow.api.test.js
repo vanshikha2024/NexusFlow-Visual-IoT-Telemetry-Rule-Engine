@@ -488,4 +488,86 @@ describe('Day 6: Visual Workflow API & Graph JSON Contract Tests', () => {
     assert.ok(res.body.data.endpoints.updateWorkflow);
     assert.ok(res.body.data.endpoints.listWorkflows);
   });
+
+  it('persists active and paused lifecycle status without incrementing workflow version', async () => {
+    // Create a valid workflow.
+    const createRes = await request(app)
+      .post('/api/workflows')
+      .send({
+        name: 'Lifecycle Persistence Test',
+        nodes: [
+          {
+            id: 'sensor',
+            type: 'dataSource',
+            position: { x: 100, y: 100 },
+            config: { sensorId: 'lifecycle-test-01' },
+          },
+          {
+            id: 'threshold',
+            type: 'math',
+            position: { x: 300, y: 100 },
+            config: { operator: '>', threshold: 50 },
+          },
+          {
+            id: 'action',
+            type: 'action',
+            position: { x: 500, y: 100 },
+            config: { message: 'Lifecycle test alert' },
+          },
+        ],
+        edges: [
+          { id: 'edge-1', source: 'sensor', target: 'threshold' },
+          { id: 'edge-2', source: 'threshold', target: 'action' },
+        ],
+      })
+      .expect(201);
+
+    const workflowId = createRes.body.data.id;
+    const initialVersion = createRes.body.data.version;
+
+    try {
+      // START: runtime should start and database status should become active.
+      const startRes = await request(app)
+        .post(`/api/workflows/${workflowId}/start`)
+        .expect(200);
+
+      assert.equal(startRes.body.success, true);
+
+      const activeWorkflow = mockWorkflowStore.find(
+        (workflow) => workflow.id === workflowId
+      );
+
+      assert.equal(activeWorkflow.status, 'active');
+      assert.equal(activeWorkflow.version, initialVersion);
+
+      // STOP: database status should become paused.
+      const stopRes = await request(app)
+        .post(`/api/workflows/${workflowId}/stop`)
+        .expect(200);
+
+      assert.equal(stopRes.body.success, true);
+
+      const pausedWorkflow = mockWorkflowStore.find(
+        (workflow) => workflow.id === workflowId
+      );
+
+      assert.equal(pausedWorkflow.status, 'paused');
+      assert.equal(pausedWorkflow.version, initialVersion);
+    } finally {
+      // Ensure no runtime pipeline is left running if an assertion fails.
+      const activeRuntime = (
+        await request(app).get('/api/workflows/runtime/active').expect(200)
+      ).body.data.workflows;
+
+      const isStillActive = activeRuntime.some(
+        (workflow) => workflow.workflowId === workflowId ||
+                      workflow.id === workflowId
+      );
+
+      if (isStillActive) {
+        await request(app)
+          .post(`/api/workflows/${workflowId}/stop`);
+      }
+    }
+  });
 });

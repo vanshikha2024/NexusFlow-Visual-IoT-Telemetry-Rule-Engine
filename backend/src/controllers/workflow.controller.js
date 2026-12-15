@@ -155,6 +155,7 @@ export const listActiveRuntimeWorkflows = asyncHandler(async (req, res) => {
  * POST /api/workflows/:id/start
  * Start a runtime pipeline.
  */
+
 export const startRuntimeWorkflow = asyncHandler(async (req, res) => {
   const { id } = req.params;
   const workflow = await workflowService.getWorkflowById(id);
@@ -173,6 +174,14 @@ export const startRuntimeWorkflow = asyncHandler(async (req, res) => {
     });
   }
 
+  try {
+    await workflowService.updateWorkflowStatus(id, 'active');
+  } catch (error) {
+    // Prevent an active runtime from remaining when persistence fails.
+    ruleExecutionService.stopWorkflow(id);
+    throw error;
+  }
+
   return ApiResponse.success(
     res,
     {
@@ -188,18 +197,25 @@ export const startRuntimeWorkflow = asyncHandler(async (req, res) => {
  * POST /api/workflows/:id/stop
  * Stop an active runtime pipeline.
  */
+
 export const stopRuntimeWorkflow = asyncHandler(async (req, res) => {
   const { id } = req.params;
+
+  const workflow = await workflowService.getWorkflowById(id);
+
   const result = ruleExecutionService.stopWorkflow(id);
+
+  await workflowService.updateWorkflowStatus(id, 'paused');
 
   return ApiResponse.success(
     res,
     result,
     result.stopped
-      ? `Runtime pipeline stopped for workflow "${id}"`
-      : `Workflow "${id}" was not active in runtime`
+      ? `Runtime pipeline stopped for workflow "${workflow.name}"`
+      : `Workflow "${workflow.name}" was not active in runtime; status set to paused`
   );
 });
+
 
 /**
  * POST /api/workflows/:id/replace
