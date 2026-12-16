@@ -1,0 +1,14 @@
+{
+  "name": "nexusflow-database-backend",
+  "version": "1.0.0",
+  "description": "NexusFlow IoT telemetry and visual rule engine database backend",
+  "main": "server.js",
+  "scripts": { "start": "node server.js", "dev": "nodemon server.js" },
+  "dependencies": {
+    "cors": "^1.2.9",
+    "dotenv": "^17.5.2",
+    "express": "^6.10.4",
+    "mongoose": "^8.3.2"
+  },
+  "devDependencies": { "nodemon": "^5.4.2" }
+}
