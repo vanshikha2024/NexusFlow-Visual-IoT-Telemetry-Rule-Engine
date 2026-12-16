@@ -42,6 +42,7 @@ function Canvas() {
   const [glowing, setGlowing] = useState(() => new Set());
   const [flashing, setFlashing] = useState(() => new Set());
   const [alerts, setAlerts] = useState([]);
+  const [status, setStatus] = useState('draft'); // draft | active | paused
   const [notice, setNotice] = useState(null);
   const engineState = useRef({});
   const graphRef = useRef(null);
@@ -220,7 +221,7 @@ function Canvas() {
     if (!checkValid()) return;
     setBusy(true);
     try {
-      const payload = serializeGraph(nodes, edges, workflowName);
+           const payload = serializeGraph(nodes, edges, workflowName);
       const saved = workflowId
         ? await api.updateWorkflow(workflowId, payload)
         : await api.createWorkflow(payload);
@@ -252,6 +253,7 @@ function Canvas() {
       setEdges(flow.edges);
       setWorkflowName(wf.name);
       setWorkflowId(wf.id ?? id);
+      setStatus(wf.status ?? 'draft');
       setSelectedId(null);
       setDialog(null);
       flash(flow.skipped.length ? 'error' : 'success',
@@ -289,6 +291,7 @@ function Canvas() {
     setEdges([]);
     setSelectedId(null);
     setWorkflowId(null);
+    setStatus('draft');
     idCounter = 0;
   };
 
@@ -316,6 +319,12 @@ function Canvas() {
           {validation.total ? `⚠ ${validation.total} issue${validation.total > 1 ? 's' : ''}` : '✓ Valid'}
         </span>
         <button onClick={saveToServer} disabled={busy}>{workflowId ? 'Update' : 'Save'}</button>
+        <select className="live-select" value={status} onChange={(e) => setStatus(e.target.value)}
+          title="Only Active workflows run on the server">
+          <option value="draft">Draft (not running)</option>
+          <option value="active">Active (runs)</option>
+          <option value="paused">Paused</option>
+        </select>
         <button onClick={openList}>Open</button>
         <button className="secondary" onClick={saveGraph}>Export JSON</button>
         <button className="secondary" onClick={clearGraph}>New</button>
