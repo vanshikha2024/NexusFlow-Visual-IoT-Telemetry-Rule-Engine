@@ -78,10 +78,32 @@ function Canvas() {
 
   // ---- Live data: from the server WebSocket or the built-in demo simulator ----
   const handleLiveEvent = useCallback((msg) => {
+    // Real alerts from the backend: each one names the node that fired.
+    if (msg?.type === 'rule_execution') {
+      const nodeId = msg.nodeId;
+      const label = graphRef.current?.byId[nodeId]?.label ?? msg.nodeType ?? 'Action';
+      const key = msg.executionId ?? `${Date.now()}-${nodeId}`;
+      const time = new Date(msg.timestamp ?? Date.now()).toLocaleTimeString();
+      setAlerts((a) => [
+        { key, time, text: `${label} fired at ${msg.sampleValue ?? '?'}${msg.isMock ? ' (mock)' : ''}` },
+        ...a,
+      ].slice(0, 5));
+      if (nodeId) {
+        setFlashing((f) => new Set([...f, nodeId]));
+        setTimeout(() => setFlashing((f) => {
+          const next = new Set(f);
+          next.delete(nodeId);
+          return next;
+        }), 1200);
+      }
+      return;
+    }
+
+    // Local preview: telemetry readings from the demo simulator.
     if (msg?.sensorId == null || typeof msg.value !== 'number') return;
-    if (msg.type !== 'telemetry' && msg.type !== 'rule_execution') return;
+    if (msg.type !== 'telemetry') return;
     setReadings((r) => ({ ...r, [msg.sensorId]: { value: msg.value, timestamp: msg.timestamp } }));
-    if (msg.type === 'telemetry' && graphRef.current) {
+    if (graphRef.current) {
       const now = Date.now();
       const actionIds = Object.values(graphRef.current.byId)
         .filter((n) => n.category === 'Action Trigger').map((n) => n.id);
@@ -89,7 +111,6 @@ function Canvas() {
       ingest(graphRef.current, engineState.current, msg, now);
       setEngineTick((t) => t + 1);
 
-      // Detect alerts that fired on this reading: flash the node and log it.
       const fired = actionIds.filter((id) => (engineState.current[id]?.triggered ?? 0) > before[id]);
       if (fired.length) {
         const time = new Date(now).toLocaleTimeString();
@@ -107,7 +128,6 @@ function Canvas() {
         }), 1200);
       }
 
-      // Light up every wire whose source node emitted data on this reading.
       const lit = graphRef.current.edgeIds.filter(
         ({ source }) => engineState.current[source]?.emittedAt === now
       ).map((e) => e.id);
