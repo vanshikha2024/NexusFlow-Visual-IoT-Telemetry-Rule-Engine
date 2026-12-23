@@ -8,6 +8,7 @@ import CustomNode from './components/CustomNode';
 import ConfigPanel from './components/ConfigPanel';
 import OpenDialog from './components/OpenDialog';
 import AlertStrip from './components/AlertStrip';
+import SensorChart from './components/SensorChart';
 import { serializeGraph } from './utils/serialize';
 import { connectionError, validateWorkflow } from './utils/validate';
 import { toFlow, maxNodeNumber } from './utils/workflowMapper';
@@ -42,6 +43,7 @@ function Canvas() {
   const [glowing, setGlowing] = useState(() => new Set());
   const [flashing, setFlashing] = useState(() => new Set());
   const [alerts, setAlerts] = useState([]);
+  const [history, setHistory] = useState({}); // sensorId -> last readings
   const [status, setStatus] = useState('draft'); // draft | active | paused
   const [notice, setNotice] = useState(null);
   const engineState = useRef({});
@@ -103,6 +105,11 @@ function Canvas() {
     if (msg?.sensorId == null || typeof msg.value !== 'number') return;
     if (msg.type !== 'telemetry') return;
     setReadings((r) => ({ ...r, [msg.sensorId]: { value: msg.value, timestamp: msg.timestamp } }));
+    setHistory((h) => {
+      const time = new Date(msg.timestamp ?? Date.now()).toLocaleTimeString();
+      const list = [...(h[msg.sensorId] ?? []), { time, value: msg.value }].slice(-30);
+      return { ...h, [msg.sensorId]: list };
+    });
     if (graphRef.current) {
       const now = Date.now();
       const actionIds = Object.values(graphRef.current.byId)
@@ -169,6 +176,7 @@ function Canvas() {
     engineState.current = {};
     setAlerts([]);
     setFlashing(new Set());
+    setHistory({});
   };
 
   const selectedNode = displayNodes.find((n) => n.id === selectedId) ?? null;
@@ -350,6 +358,13 @@ function Canvas() {
         <button className="secondary" onClick={clearGraph}>New</button>
       </div>
       {notice && <div className={`notice ${notice.type}`}>{notice.text}</div>}
+      {selectedNode?.data.category === 'Data Source' && liveMode !== 'off' && (
+        <SensorChart
+          sensorId={selectedNode.data.config?.sensorId}
+          unit={selectedNode.data.config?.unit}
+          points={history[selectedNode.data.config?.sensorId] ?? []}
+        />
+      )}
       <AlertStrip alerts={alerts} />
       <ReactFlow
         nodes={displayNodes}
