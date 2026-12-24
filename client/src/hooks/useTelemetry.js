@@ -1,12 +1,9 @@
 
 import { useCallback, useEffect, useState } from "react";
-import { getSensorTelemetry } from "../services/api";
-
-const SENSOR_IDS = [
-  "demo-turbine-01",
-  "demo-turbine-02",
-  "demo-turbine-03",
-];
+import {
+  getSensorTelemetry,
+  getTelemetryDevices,
+} from "../services/api";
 
 const WS_URL =
   import.meta.env.VITE_WS_URL || "ws://localhost:5000/ws";
@@ -17,36 +14,41 @@ export default function useTelemetry() {
   const [error, setError] = useState(null);
   const [liveConnected, setLiveConnected] = useState(false);
 
-  const fetchTelemetry = useCallback(async () => {
-    try {
-      setError(null);
+  
+const fetchTelemetry = useCallback(async () => {
+  try {
+    setError(null);
 
-      const results = await Promise.all(
-        SENSOR_IDS.map(async (sensorId) => {
-          const records = await getSensorTelemetry(sensorId, {
-            limit: 100,
-          });
+    const devices = await getTelemetryDevices();
 
-          const sortedRecords = Array.isArray(records)
-            ? [...records].sort(
-                (a, b) =>
-                  new Date(b.timestamp).getTime() -
-                  new Date(a.timestamp).getTime()
-              )
-            : [];
+    const results = await Promise.all(
+      devices.map(async (device) => {
+        const sensorId = device.sensorId;
 
-          return { sensorId, records: sortedRecords };
-        })
-      );
+        const records = await getSensorTelemetry(sensorId, {
+          limit: 100,
+        });
 
-      setSensors(results);
-    } catch (err) {
-      console.error("Telemetry fetch failed:", err);
-      setError(err.message);
-    } finally {
-      setLoading(false);
-    }
-  }, []);
+        const sortedRecords = Array.isArray(records)
+          ? [...records].sort(
+              (a, b) =>
+                new Date(b.timestamp).getTime() -
+                new Date(a.timestamp).getTime()
+            )
+          : [];
+
+        return { sensorId, records: sortedRecords };
+      })
+    );
+
+    setSensors(results);
+  } catch (err) {
+    console.error("Telemetry fetch failed:", err);
+    setError(err.message || "Unable to load telemetry");
+  } finally {
+    setLoading(false);
+  }
+}, []);
 
   // Initial REST loading and periodic refresh.
   useEffect(() => {
@@ -57,7 +59,7 @@ export default function useTelemetry() {
     return () => clearInterval(intervalId);
   }, [fetchTelemetry]);
 
-  // Native WebSocket connection with automatic reconnection.
+  // Native WebSocket connection.
   useEffect(() => {
     let socket;
     let reconnectTimer;
@@ -82,13 +84,25 @@ export default function useTelemetry() {
           if (frame.type !== "telemetry") return;
 
           const record = frame.payload;
+
           const sensorId =
             record?.metadata?.sensorId || record?.sensorId;
 
-          if (!sensorId || !SENSOR_IDS.includes(sensorId)) return;
+          if (!sensorId) return;
 
-          setSensors((currentSensors) =>
-            currentSensors.map((sensor) => {
+          setSensors((currentSensors) => {
+            const existingSensor = currentSensors.find(
+              (sensor) => sensor.sensorId === sensorId
+            );
+
+            if (!existingSensor) {
+              return [
+                ...currentSensors,
+                { sensorId, records: [record] },
+              ];
+            }
+
+            return currentSensors.map((sensor) => {
               if (sensor.sensorId !== sensorId) return sensor;
 
               const updatedRecords = [
@@ -115,8 +129,8 @@ export default function useTelemetry() {
                 ...sensor,
                 records: updatedRecords,
               };
-            })
-          );
+            });
+          });
         } catch (err) {
           console.error("Invalid telemetry WebSocket message:", err);
         }
@@ -131,10 +145,6 @@ export default function useTelemetry() {
         setLiveConnected(false);
 
         if (disposed) return;
-
-        console.log(
-          `Telemetry WebSocket reconnecting in ${reconnectDelay}ms`
-        );
 
         reconnectTimer = setTimeout(connect, reconnectDelay);
         reconnectDelay = Math.min(reconnectDelay * 2, 10000);

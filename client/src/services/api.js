@@ -74,6 +74,24 @@ export async function getTelemetryMetrics() {
 
   return result.data;
 }
+
+
+export async function getTelemetryDevices() {
+  const response = await fetch(`${API_URL}/api/telemetry/devices`);
+
+  if (!response.ok) {
+    throw new Error(`Devices request failed: ${response.status}`);
+  }
+
+  const result = await response.json();
+
+  if (!result.success) {
+    throw new Error(result.message || "Unable to retrieve devices");
+  }
+
+  return result.data;
+}
+
 // Workflow API functions
 
 export async function createWorkflow(workflow) {
@@ -170,6 +188,36 @@ export async function validateWorkflowGraph(workflow) {
 
   if (!response.ok) {
     throw new Error(result.message || "Unable to validate workflow");
+  }
+
+  return result.data;
+}
+
+export async function startWorkflow(id) {
+  const response = await fetch(
+    `${API_URL}/api/workflows/${encodeURIComponent(id)}/start`,
+    { method: "POST" }
+  );
+
+  const result = await response.json();
+
+  if (!response.ok || !result.success) {
+    throw new Error(result.message || "Unable to start workflow");
+  }
+
+  return result.data;
+}
+
+export async function stopWorkflow(id) {
+  const response = await fetch(
+    `${API_URL}/api/workflows/${encodeURIComponent(id)}/stop`,
+    { method: "POST" }
+  );
+
+  const result = await response.json();
+
+  if (!response.ok || !result.success) {
+    throw new Error(result.message || "Unable to stop workflow");
   }
 
   return result.data;

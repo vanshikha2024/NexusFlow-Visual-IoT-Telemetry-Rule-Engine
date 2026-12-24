@@ -75,6 +75,52 @@ export const getTelemetryMetrics = asyncHandler(async (req, res) => {
   );
 });
 
+
+/**
+ * Retrieve the latest telemetry record for every registered sensor.
+ * GET /api/telemetry/devices
+ */
+export const getTelemetryDevices = asyncHandler(async (req, res) => {
+  if (!isConnected()) {
+    throw new ApiError(503, 'Database is unavailable.');
+  }
+
+  const collection = getDatabase().collection(
+    telemetryContract.collectionName
+  );
+
+  const timeField = telemetryContract.timeField;
+
+  const devices = await collection.aggregate([
+    { $match: { 'metadata.sensorId': { $exists: true, $ne: null } } },
+    { $sort: { [timeField]: -1 } },
+    {
+      $group: {
+        _id: '$metadata.sensorId',
+        latest: { $first: '$$ROOT' },
+      },
+    },
+    {
+      $project: {
+        _id: 0,
+        sensorId: '$_id',
+        timestamp: `$latest.${timeField}`,
+        value: '$latest.value',
+        unit: '$latest.unit',
+        metadata: '$latest.metadata',
+      },
+    },
+    { $sort: { sensorId: 1 } },
+  ]).toArray();
+
+  return ApiResponse.success(
+    res,
+    devices,
+    'Telemetry devices retrieved successfully'
+  );
+});
+
+
 /**
  * Ingest a single telemetry record.
  * POST /api/telemetry
@@ -151,4 +197,5 @@ export default {
   getTelemetryBySensor,
   getLatestTelemetry,
   getTelemetryMetrics,
+  getTelemetryDevices,
 };

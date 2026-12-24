@@ -5,6 +5,7 @@ import {
   getTelemetryBySensor,
   getLatestTelemetry,
   getTelemetryMetrics,
+  getTelemetryDevices,
 } from '../controllers/telemetry.controller.js';
 import {
   validateTelemetry,
@@ -24,6 +25,9 @@ router.post('/bulk', validateTelemetryBulk, createBulkTelemetry);
 // Retrieve telemetry operational metrics
 // GET /api/telemetry/metrics
 router.get('/metrics', getTelemetryMetrics);
+
+// GET /api/telemetry/devices
+router.get('/devices', getTelemetryDevices);
 
 // Query telemetry records by sensorId
 // GET /api/telemetry/:sensorId

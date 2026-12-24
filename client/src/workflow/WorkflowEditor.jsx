@@ -1,3 +1,4 @@
+
 import { useCallback, useEffect, useState } from "react";
 
 import {
@@ -13,6 +14,7 @@ import {
 } from "@xyflow/react";
 
 import "@xyflow/react/dist/style.css";
+
 import {
   Save,
   Trash2,
@@ -20,11 +22,13 @@ import {
   Eraser,
   ShieldCheck,
   Play,
+  Square,
 } from "lucide-react";
 
 import Sidebar from "./Sidebar";
 import CustomNode from "./CustomNode";
 import ConfigPanel from "./ConfigPanel";
+
 import {
   createWorkflow,
   getWorkflows,
@@ -32,6 +36,8 @@ import {
   updateWorkflow,
   deleteWorkflow,
   validateWorkflowGraph,
+  startWorkflow,
+  stopWorkflow,
 } from "../services/api";
 
 const nodeTypes = {
@@ -61,21 +67,32 @@ function WorkflowCanvas() {
   const [nodes, setNodes, onNodesChange] = useNodesState([]);
   const [edges, setEdges, onEdgesChange] = useEdgesState([]);
 
-  const [workflowName, setWorkflowName] = useState("My First Workflow");
+  const [workflowName, setWorkflowName] = useState("Create Workflow Name");
   const [workflowId, setWorkflowId] = useState(null);
   const [message, setMessage] = useState("");
+
   const [validationErrors, setValidationErrors] = useState([]);
   const [validationSuccess, setValidationSuccess] = useState(false);
+
   const [loading, setLoading] = useState(false);
   const [savedWorkflows, setSavedWorkflows] = useState([]);
   const [selectedWorkflowId, setSelectedWorkflowId] = useState("");
+
   const [selectedNodeId, setSelectedNodeId] = useState(null);
+
   const [executing, setExecuting] = useState(false);
   const [executionResult, setExecutionResult] = useState(null);
+
+  // Workflow lifecycle status
+  const [workflowStatus, setWorkflowStatus] = useState("draft");
+  const [lifecycleLoading, setLifecycleLoading] = useState(false);
 
   const selectedNode =
     nodes.find((node) => node.id === selectedNodeId) || null;
 
+  const { screenToFlowPosition } = useReactFlow();
+
+  // Update selected node configuration
   const updateNodeConfig = (key, value) => {
     setNodes((currentNodes) =>
       currentNodes.map((node) =>
@@ -95,47 +112,25 @@ function WorkflowCanvas() {
     );
   };
 
-  const { screenToFlowPosition } = useReactFlow();
-  const handleValidateWorkflow = async () => {
-  try {
-    const validation = await validateWorkflowGraph({
-      nodes,
-      edges,
-    });
-
-    const errors = (validation.errors || []).map(
-      (item) => item.message || String(item)
-    );
-
-    setValidationErrors(errors);
-    setValidationSuccess(validation.isValid);
-
-    if (validation.isValid) {
-      setMessage("Workflow validation successful! Ready for execution.");
-    } else {
-      setMessage(`Workflow validation failed: ${errors.length} issue(s) found.`);
-    }
-  } catch (error) {
-    console.error("Workflow validation failed:", error);
-    setValidationErrors([error.message]);
-    setValidationSuccess(false);
-    setMessage("Unable to validate workflow with the backend.");
-  }
-};
-
-  const handleExecuteWorkflow = async () => {
-    // A saved workflow ID is required by the backend.
-    if (!workflowId) {
-      setMessage("Please save your workflow before executing.");
-      return;
-    }
-
+  // Refresh saved workflows
+  const refreshWorkflows = async () => {
     try {
-      setExecuting(true);
-      setExecutionResult(null);
-      setMessage("Validating workflow...");
+      const result = await getWorkflows();
+      const workflows = result.workflows || [];
 
-      // Validate using the backend graph validator.
+      setSavedWorkflows(workflows);
+    } catch (error) {
+      console.error("Failed to load workflows:", error);
+    }
+  };
+
+  useEffect(() => {
+    refreshWorkflows();
+  }, []);
+
+  // Validate workflow
+  const handleValidateWorkflow = async () => {
+    try {
       const validation = await validateWorkflowGraph({
         nodes,
         edges,
@@ -148,7 +143,99 @@ function WorkflowCanvas() {
       setValidationErrors(errors);
       setValidationSuccess(validation.isValid);
 
-      // Stop execution when validation fails.
+      if (validation.isValid) {
+        setMessage("Workflow validation successful! Ready for execution.");
+      } else {
+        setMessage(
+          `Workflow validation failed: ${errors.length} issue(s) found.`
+        );
+      }
+    } catch (error) {
+      console.error("Workflow validation failed:", error);
+
+      setValidationErrors([error.message]);
+      setValidationSuccess(false);
+
+      setMessage("Unable to validate workflow with the backend.");
+    }
+  };
+
+  // Start persistent workflow runtime
+  const handleStartWorkflow = async () => {
+    if (!workflowId) {
+      setMessage("Please save the workflow before starting it.");
+      return;
+    }
+
+    try {
+      setLifecycleLoading(true);
+      setMessage("");
+
+      await startWorkflow(workflowId);
+
+      setWorkflowStatus("active");
+      setMessage("Workflow started successfully!");
+
+      await refreshWorkflows();
+    } catch (error) {
+      console.error("Start workflow failed:", error);
+
+      setMessage(error.message || "Unable to start workflow.");
+    } finally {
+      setLifecycleLoading(false);
+    }
+  };
+
+  // Stop persistent workflow runtime
+  const handleStopWorkflow = async () => {
+    if (!workflowId) {
+      setMessage("Please load a saved workflow first.");
+      return;
+    }
+
+    try {
+      setLifecycleLoading(true);
+      setMessage("");
+
+      await stopWorkflow(workflowId);
+
+      setWorkflowStatus("paused");
+      setMessage("Workflow stopped successfully.");
+
+      await refreshWorkflows();
+    } catch (error) {
+      console.error("Stop workflow failed:", error);
+
+      setMessage(error.message || "Unable to stop workflow.");
+    } finally {
+      setLifecycleLoading(false);
+    }
+  };
+
+  // Execute workflow once in simulation mode
+  const handleExecuteWorkflow = async () => {
+    if (!workflowId) {
+      setMessage("Please save your workflow before executing.");
+      return;
+    }
+
+    try {
+      setExecuting(true);
+      setExecutionResult(null);
+      setMessage("Validating workflow...");
+
+      const validation = await validateWorkflowGraph({
+        nodes,
+        edges,
+      });
+
+      const errors = (validation.errors || []).map(
+        (item) => item.message || String(item)
+      );
+
+      setValidationErrors(errors);
+      setValidationSuccess(validation.isValid);
+
       if (!validation.isValid) {
         setMessage(
           `Execution stopped. Workflow validation failed: ${errors.length} issue(s) found.`
@@ -187,12 +274,14 @@ function WorkflowCanvas() {
       setMessage("Workflow executed successfully!");
     } catch (error) {
       console.error("Workflow execution failed:", error);
+
       setMessage(error.message || "Workflow execution failed.");
     } finally {
       setExecuting(false);
     }
   };
 
+  // Connect workflow nodes
   const onConnect = useCallback(
     (params) => {
       setEdges((currentEdges) =>
@@ -202,11 +291,13 @@ function WorkflowCanvas() {
     [setEdges]
   );
 
+  // Allow drag over canvas
   const onDragOver = useCallback((event) => {
     event.preventDefault();
     event.dataTransfer.dropEffect = "move";
   }, []);
 
+  // Add dropped node to canvas
   const onDrop = useCallback(
     (event) => {
       event.preventDefault();
@@ -238,6 +329,7 @@ function WorkflowCanvas() {
     [screenToFlowPosition, setNodes]
   );
 
+  // Save workflow
   const saveWorkflow = async () => {
     if (!workflowName.trim()) {
       setMessage("Please enter a workflow name.");
@@ -252,48 +344,46 @@ function WorkflowCanvas() {
         name: workflowName.trim(),
         nodes,
         edges,
-        status: "draft",
       };
 
       let savedWorkflow;
 
       if (workflowId) {
-        savedWorkflow = await updateWorkflow(workflowId, workflowData);
+        savedWorkflow = await updateWorkflow(
+          workflowId,
+          workflowData
+        );
       } else {
-        savedWorkflow = await createWorkflow(workflowData);
-        setWorkflowId(savedWorkflow.id || savedWorkflow._id);
+        savedWorkflow = await createWorkflow({
+          ...workflowData,
+          status: "draft",
+        });
+
+        const newId = savedWorkflow.id || savedWorkflow._id;
+
+        setWorkflowId(newId);
+        setWorkflowStatus("draft");
       }
+
       await refreshWorkflows();
 
       setMessage("Workflow saved to the database successfully!");
     } catch (error) {
       console.error("Workflow save failed:", error);
+
       setMessage(error.message || "Unable to save workflow.");
     } finally {
       setLoading(false);
     }
   };
 
-  const refreshWorkflows = async () => {
-    try {
-      const result = await getWorkflows();
-      const workflows = result.workflows || [];
-      setSavedWorkflows(workflows);
-    } catch (error) {
-      console.error("Failed to load workflows:", error);
-    }
-  };
-  useEffect(() => {
-    refreshWorkflows();
-  }, []);
-
+  // Load saved workflow
   const loadWorkflow = async () => {
     try {
       setLoading(true);
 
       let id = selectedWorkflowId;
 
-      // If no dropdown selection, search by workflow name
       if (!id) {
         const result = await getWorkflows();
         const workflows = result.workflows || [];
@@ -314,26 +404,42 @@ function WorkflowCanvas() {
 
       setWorkflowId(fullWorkflow.id || fullWorkflow._id);
       setWorkflowName(fullWorkflow.name);
+
       setNodes(fullWorkflow.nodes || []);
       setEdges(fullWorkflow.edges || []);
+
       setSelectedWorkflowId(id);
+
+      // Restore saved lifecycle status
+      setWorkflowStatus(fullWorkflow.status || "draft");
 
       setMessage("Workflow loaded successfully!");
     } catch (error) {
       console.error("Load workflow failed:", error);
-      setMessage("Failed to load workflow.");
+
+      setMessage(error.message || "Failed to load workflow.");
     } finally {
       setLoading(false);
     }
   };
 
+  // Clear canvas
   const clearCanvas = () => {
     setNodes([]);
     setEdges([]);
+
     setWorkflowId(null);
+    setSelectedWorkflowId("");
+    setWorkflowStatus("draft");
+
+    setExecutionResult(null);
+    setValidationErrors([]);
+    setValidationSuccess(false);
+
     setMessage("Canvas cleared. Save to create a new workflow.");
   };
 
+  // Delete workflow
   const handleDeleteWorkflow = async () => {
     if (!selectedWorkflowId) {
       setMessage("Please select a workflow to delete.");
@@ -346,22 +452,32 @@ function WorkflowCanvas() {
 
     try {
       await deleteWorkflow(selectedWorkflowId);
+
       setSelectedWorkflowId("");
       setWorkflowId(null);
+
       setWorkflowName("");
       setNodes([]);
       setEdges([]);
+
+      setWorkflowStatus("draft");
+      setExecutionResult(null);
+
       setMessage("Workflow deleted successfully!");
+
       await refreshWorkflows();
     } catch (error) {
       console.error("Delete workflow failed:", error);
-      setMessage("Failed to delete workflow.");
+
+      setMessage(error.message || "Failed to delete workflow.");
     }
   };
 
   return (
     <div className="workflow-page">
+
       <div className="workflow-toolbar">
+
         <input
           type="text"
           value={workflowName}
@@ -374,6 +490,7 @@ function WorkflowCanvas() {
           onChange={(e) => setSelectedWorkflowId(e.target.value)}
         >
           <option value="">Select saved workflow</option>
+
           {savedWorkflows.map((workflow) => (
             <option
               key={workflow.id || workflow._id}
@@ -383,31 +500,86 @@ function WorkflowCanvas() {
             </option>
           ))}
         </select>
-   
-        <button title="Save Workflow" onClick={saveWorkflow} disabled={loading}>
+
+        <button
+          title="Save Workflow"
+          onClick={saveWorkflow}
+          disabled={loading || lifecycleLoading}
+        >
           <Save size={17} /> Save
         </button>
 
-        <button title="Delete Workflow" onClick={handleDeleteWorkflow}>
+        <button
+          title="Delete Workflow"
+          onClick={handleDeleteWorkflow}
+          disabled={loading || lifecycleLoading}
+        >
           <Trash2 size={17} /> Delete
         </button>
 
-        <button title="Load Workflow" onClick={loadWorkflow} disabled={loading}>
+        <button
+          title="Load Workflow"
+          onClick={loadWorkflow}
+          disabled={loading || lifecycleLoading}
+        >
           <FolderOpen size={17} /> Load
         </button>
 
-        <button title="Clear Canvas" onClick={clearCanvas} disabled={loading}>
+        <button
+          title="Clear Canvas"
+          onClick={clearCanvas}
+          disabled={loading || lifecycleLoading}
+        >
           <Eraser size={17} /> Clear
         </button>
 
-        <button title="Validate Workflow" onClick={handleValidateWorkflow} disabled={loading}>
+        <button
+          title="Validate Workflow"
+          onClick={handleValidateWorkflow}
+          disabled={loading || lifecycleLoading}
+        >
           <ShieldCheck size={17} /> Validate
         </button>
 
+        {/* Start persistent workflow */}
+        <button
+          title="Start Workflow"
+          onClick={handleStartWorkflow}
+          disabled={
+            !workflowId ||
+            loading ||
+            lifecycleLoading ||
+            workflowStatus === "active"
+          }
+        >
+          <Play size={17} />
+          {lifecycleLoading && workflowStatus !== "active"
+            ? "Starting..."
+            : "Start"}
+        </button>
+
+        {/* Stop persistent workflow */}
+        <button
+          title="Stop Workflow"
+          onClick={handleStopWorkflow}
+          disabled={
+            !workflowId ||
+            loading ||
+            lifecycleLoading ||
+            workflowStatus !== "active"
+          }
+        >
+          <Square size={17} />
+          {lifecycleLoading && workflowStatus === "active"
+            ? "Stopping..."
+            : "Stop"}
+        </button>
+
+        {/* Existing one-time execution */}
         <button
           title="Execute Workflow"
           onClick={handleExecuteWorkflow}
-          disabled={loading || executing}
+          disabled={loading || executing || lifecycleLoading}
         >
           <Play size={17} />
           {executing ? "Running..." : "Run"}
@@ -415,10 +587,22 @@ function WorkflowCanvas() {
 
       </div>
 
-      {message && <p className="workflow-message">{message}</p>}
+      {/* Workflow lifecycle status */}
+      {workflowId && (
+        <p className="workflow-message">
+          Workflow Status: <strong>{workflowStatus.toUpperCase()}</strong>
+        </p>
+      )}
+
+      {message && (
+        <p className="workflow-message">{message}</p>
+      )}
+
+      {/* Validation errors */}
       {validationErrors.length > 0 && (
         <div className="validation-errors">
           <h3>Workflow Validation Failed</h3>
+
           <ul>
             {validationErrors.map((error, index) => (
               <li key={index}>{error}</li>
@@ -427,6 +611,7 @@ function WorkflowCanvas() {
         </div>
       )}
 
+      {/* Validation success */}
       {validationSuccess && (
         <div className="validation-success">
           <strong>✓ Workflow is valid!</strong>
@@ -434,6 +619,7 @@ function WorkflowCanvas() {
         </div>
       )}
 
+      {/* Execution results */}
       {executionResult && (
         <div className="workflow-execution-results">
           <h3>Execution Results</h3>
@@ -465,7 +651,9 @@ function WorkflowCanvas() {
         </div>
       )}
 
+      {/* Workflow editor layout */}
       <div className="workflow-layout">
+
         <Sidebar />
 
         <div className="workflow-canvas">
@@ -488,10 +676,12 @@ function WorkflowCanvas() {
             <MiniMap pannable zoomable />
           </ReactFlow>
         </div>
+
         <ConfigPanel
           node={selectedNode}
           onChange={updateNodeConfig}
         />
+
       </div>
     </div>
   );

@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { Activity, RefreshCw, Gauge } from "lucide-react";
 import useTelemetry from "../hooks/useTelemetry";
 
@@ -9,6 +10,16 @@ function TurbineMonitoring() {
     refreshTelemetry,
     liveConnected,
   } = useTelemetry();
+  const [refreshing, setRefreshing] = useState(false);
+
+  const handleRefresh = async () => {
+    setRefreshing(true);
+    try {
+      await refreshTelemetry();
+    } finally {
+      setRefreshing(false);
+    }
+  };
 
   return (
     <section className="panel-card">
@@ -22,11 +33,14 @@ function TurbineMonitoring() {
 
         <button
           className="icon-button"
-          onClick={refreshTelemetry}
+          onClick={handleRefresh}
           title="Refresh readings"
-          disabled={loading}
+          disabled={refreshing}
         >
-          <RefreshCw size={18} />
+          <RefreshCw
+            size={18}
+            className={refreshing ? "refresh-spinning" : ""}
+          />
         </button>
         <span
           style={{
@@ -50,7 +64,9 @@ function TurbineMonitoring() {
         </span>
       </div>
 
-      {loading && <p>Loading turbine readings...</p>}
+      {loading && sensors.length === 0 && (
+        <p>Loading turbine readings...</p>
+      )}
 
       {error && (
         <p role="alert">
@@ -58,7 +74,7 @@ function TurbineMonitoring() {
         </p>
       )}
 
-      {!loading && !error && sensors.map((sensor) => {
+      {!error && sensors.map((sensor) => {
         const latest = sensor.records[0];
 
         return (

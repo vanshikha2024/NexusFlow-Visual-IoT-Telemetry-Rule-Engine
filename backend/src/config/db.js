@@ -64,6 +64,92 @@ export const getCollection = (collectionName) => {
   return db.collection(collectionName);
 };
 
+
+/**
+ * Ensures the configured telemetry collection exists as a native
+ * MongoDB Time-Series collection.
+ *
+ * Never drops or modifies an existing collection.
+ */
+export const ensureTelemetryTimeSeriesCollection = async (
+  contract = {
+    collectionName: env.TELEMETRY_COLLECTION || 'telemetry_ts',
+    timeField: env.TELEMETRY_TIME_FIELD || 'timestamp',
+    metaField: env.TELEMETRY_META_FIELD || 'metadata',
+    granularity: process.env.TELEMETRY_GRANULARITY || 'seconds',
+  }
+) => {
+  const db = getDatabase();
+  const {
+    collectionName,
+    timeField,
+    metaField,
+    granularity,
+  } = contract;
+
+  const findCollection = async () =>
+    db.listCollections({ name: collectionName }).toArray();
+
+  let existing = await findCollection();
+
+  if (existing.length > 0) {
+    const collectionInfo = existing[0];
+
+    if (
+      collectionInfo.type !== 'timeseries' ||
+      collectionInfo.options?.timeseries?.timeField !== timeField ||
+      collectionInfo.options?.timeseries?.metaField !== metaField
+    ) {
+      throw new Error(
+        `Collection "${collectionName}" already exists but does not match ` +
+        `the required Time-Series configuration. No changes were made.`
+      );
+    }
+
+    logger.info(
+      `MongoDB Time-Series collection "${collectionName}" verified.`
+    );
+
+    return collectionInfo;
+  }
+
+  try {
+    await db.createCollection(collectionName, {
+      timeseries: {
+        timeField,
+        metaField,
+        granularity,
+      },
+    });
+  } catch (error) {
+    // Another process may have created the collection concurrently.
+    if (error.codeName !== 'NamespaceExists') {
+      throw error;
+    }
+  }
+
+  existing = await findCollection();
+
+  const created = existing[0];
+
+  if (
+    !created ||
+    created.type !== 'timeseries' ||
+    created.options?.timeseries?.timeField !== timeField ||
+    created.options?.timeseries?.metaField !== metaField
+  ) {
+    throw new Error(
+      `Failed to verify Time-Series collection "${collectionName}".`
+    );
+  }
+
+  logger.info(
+    `MongoDB Time-Series collection "${collectionName}" created and verified.`
+  );
+
+  return created;
+};
+
 /**
  * Sets up MongoDB connection lifecycle event handlers once.
  */
@@ -138,4 +224,5 @@ export default {
   getDatabaseName,
   getDatabase,
   getCollection,
+  ensureTelemetryTimeSeriesCollection,
 };

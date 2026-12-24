@@ -6,80 +6,93 @@ import {
   YAxis,
   CartesianGrid,
   Tooltip,
-  ResponsiveContainer
+  ResponsiveContainer,
 } from "recharts";
 
-const temperatureData = [
-  { time: "09:00", temperature: 68 },
-  { time: "09:10", temperature: 70 },
-  { time: "09:20", temperature: 72 },
-  { time: "09:30", temperature: 69 },
-  { time: "09:40", temperature: 75 },
-  { time: "09:50", temperature: 78 },
-  { time: "10:00", temperature: 85.6 },
-];
+import useTelemetry from "../hooks/useTelemetry";
 
 function TemperatureChart() {
+  const { sensors, loading, error, liveConnected } = useTelemetry();
+
+  const temperatureSensor = sensors.find((sensor) =>
+    sensor.records.some((record) =>
+      ["°C", "C", "Celsius"].includes(record.unit)
+    )
+  );
+
+  const records = temperatureSensor?.records || [];
+
+  const chartData = records
+    .filter((record) =>
+      ["°C", "C", "Celsius"].includes(record.unit)
+    )
+    .slice(0, 30)
+    .reverse()
+    .map((record) => ({
+      time: new Date(record.timestamp).toLocaleTimeString(),
+      temperature: Number(record.value),
+    }))
+    .filter((record) => Number.isFinite(record.temperature));
+
+  const currentValue = chartData.length
+    ? chartData[chartData.length - 1].temperature
+    : null;
+
   return (
     <div className="panel-card chart-card">
       <div className="chart-header">
         <div>
           <h3>Temperature Monitoring</h3>
-          <p>Live turbine temperature readings</p>
+          <p>
+            {liveConnected ? "WebSocket connected" : "Waiting for live connection"}
+          </p>
         </div>
-
         <span className="chart-unit">°C</span>
       </div>
 
       <div className="chart-current-value">
-        85.6 <span>°C</span>
+        {currentValue !== null ? currentValue.toFixed(1) : "--"}
+        <span> °C</span>
       </div>
 
-      <ResponsiveContainer width="100%" height={260}>
-        <LineChart
-          data={temperatureData}
-          margin={{ top: 15, right: 10, left: -15, bottom: 5 }}
-        >
-          <CartesianGrid
-            stroke="#263244"
-            strokeDasharray="4 4"
-          />
-
-          <XAxis
-            dataKey="time"
-            stroke="#94a3b8"
-            tick={{ fontSize: 11 }}
-          />
-
-          <YAxis
-            stroke="#94a3b8"
-            tick={{ fontSize: 11 }}
-            domain={[0, 100]}
-          />
-
-          <Tooltip
-            contentStyle={{
-              background: "#1e293b",
-              border: "1px solid #334155",
-              borderRadius: "8px",
-              color: "#fff"
-            }}
-            formatter={(value) => [`${value} °C`, "Temperature"]}
-          />
-
-          <Line
-            type="monotone"
-            dataKey="temperature"
-            stroke="#38bdf8"
-            strokeWidth={3}
-            dot={{ fill: "#38bdf8", r: 4 }}
-            activeDot={{ r: 7 }}
-          />
-        </LineChart>
-      </ResponsiveContainer>
+      {loading ? (
+        <p>Loading temperature telemetry...</p>
+      ) : error ? (
+        <p>{error}</p>
+      ) : chartData.length === 0 ? (
+        <p>No temperature telemetry available.</p>
+      ) : (
+        <ResponsiveContainer width="100%" height={260}>
+          <LineChart
+            data={chartData}
+            margin={{ top: 15, right: 10, left: -15, bottom: 5 }}
+          >
+            <CartesianGrid stroke="#263244" strokeDasharray="4 4" />
+            <XAxis dataKey="time" stroke="#94a3b8" tick={{ fontSize: 11 }} />
+            <YAxis stroke="#94a3b8" tick={{ fontSize: 11 }} />
+            <Tooltip
+              contentStyle={{
+                background: "#1e293b",
+                border: "1px solid #334155",
+                borderRadius: "8px",
+                color: "#fff",
+              }}
+              formatter={(value) => [`${value} °C`, "Temperature"]}
+            />
+            <Line
+              type="monotone"
+              dataKey="temperature"
+              stroke="#38bdf8"
+              strokeWidth={3}
+              dot={{ fill: "#38bdf8", r: 4 }}
+              activeDot={{ r: 7 }}
+            />
+          </LineChart>
+        </ResponsiveContainer>
+      )}
 
       <p className="chart-note">
-        Demo telemetry · Threshold: 80°C
+        Source: MongoDB telemetry and live WebSocket updates
       </p>
     </div>
   );

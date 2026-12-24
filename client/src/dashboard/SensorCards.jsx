@@ -1,43 +1,99 @@
 
-import { Thermometer, Droplets, Cpu, TrendingUp } from "lucide-react";
+import {
+  Thermometer,
+  Droplets,
+  Cpu,
+  TrendingUp,
+} from "lucide-react";
 
-const sensors = [
-  {
-    title: "Temperature",
-    value: "85.6",
-    unit: "°C",
-    status: "Above normal",
-    change: "+4.2%",
-    icon: Thermometer,
-    color: "orange",
-    trend: "Increasing",
-  },
-  {
-    title: "Humidity",
-    value: "62.4",
-    unit: "%",
-    status: "Normal range",
-    change: "+1.8%",
-    icon: Droplets,
-    color: "blue",
-    trend: "Stable",
-  },
-  {
-    title: "Active Devices",
-    value: "24",
-    unit: "",
-    status: "Devices online",
-    change: "24 / 28",
-    icon: Cpu,
-    color: "green",
-    trend: "Connected",
-  },
-];
+import useTelemetry from "../hooks/useTelemetry";
 
 function SensorCards() {
+  const { sensors, loading, error } = useTelemetry();
+
+  // Collect latest readings from all sensors.
+  const latestRecords = sensors
+    .map((sensor) => sensor.records[0])
+    .filter(Boolean);
+
+  // Find latest temperature reading.
+  const temperatureRecord = latestRecords
+    .filter((record) =>
+      ["°C", "C", "Celsius"].includes(record.unit)
+    )
+    .sort(
+      (a, b) =>
+        new Date(b.timestamp) - new Date(a.timestamp)
+    )[0];
+
+  // Find latest humidity reading.
+  const humidityRecord = latestRecords
+    .filter((record) =>
+      ["%", "percent", "RH"].includes(record.unit)
+    )
+    .sort(
+      (a, b) =>
+        new Date(b.timestamp) - new Date(a.timestamp)
+    )[0];
+
+  const temperature = temperatureRecord?.value;
+  const humidity = humidityRecord?.value;
+
+  const cards = [
+    {
+      title: "Temperature",
+      value: temperature ?? "--",
+      unit: temperature !== undefined ? "°C" : "",
+      status:
+        temperature === undefined
+          ? "No data"
+          : Number(temperature) > 80
+            ? "Above normal"
+            : "Normal range",
+      icon: Thermometer,
+      color: "orange",
+      trend: temperatureRecord
+        ? `Sensor: ${temperatureRecord.metadata?.sensorId || "Unknown"}`
+        : "Waiting for telemetry",
+    },
+    {
+      title: "Humidity",
+      value: humidity ?? "--",
+      unit: humidity !== undefined ? "%" : "",
+      status:
+        humidity === undefined
+          ? "No data"
+          : Number(humidity) > 70
+            ? "High humidity"
+            : "Normal range",
+      icon: Droplets,
+      color: "blue",
+      trend: humidityRecord
+        ? `Sensor: ${humidityRecord.metadata?.sensorId || "Unknown"}`
+        : "Waiting for humidity telemetry",
+    },
+    {
+      title: "Registered Devices",
+      value: sensors.length,
+      unit: "",
+      status: "MongoDB registered sensors",
+      icon: Cpu,
+      color: "green",
+      trend: `${latestRecords.length} with recorded telemetry`,
+    },
+  ];
+
+  if (loading && sensors.length === 0) {
+    return <p>Loading sensor information...</p>;
+  }
+
+  if (error && sensors.length === 0) {
+    return <p style={{ color: "#f87171" }}>{error}</p>;
+  }
+
   return (
     <section className="sensor-grid">
-      {sensors.map((sensor) => {
+      {cards.map((sensor) => {
         const Icon = sensor.icon;
 
         return (
@@ -45,6 +101,7 @@ function SensorCards() {
             <div className="sensor-card-top">
               <div>
                 <p className="sensor-title">{sensor.title}</p>
+
                 <div className="sensor-value">
                   {sensor.value}
                   <span>{sensor.unit}</span>
@@ -64,7 +121,7 @@ function SensorCards() {
 
               <span className="sensor-change">
                 <TrendingUp size={14} />
-                {sensor.change}
+                Live data
               </span>
             </div>
 

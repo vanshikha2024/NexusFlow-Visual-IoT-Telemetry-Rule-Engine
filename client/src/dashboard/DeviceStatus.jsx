@@ -1,56 +1,96 @@
 
-import { Cpu, Wifi, WifiOff, Clock, Activity } from "lucide-react";
+import { useCallback, useEffect, useState } from "react";
+import {
+  Cpu,
+  Wifi,
+  WifiOff,
+  Clock,
+  Activity,
+  RefreshCw,
+} from "lucide-react";
+import { getTelemetryDevices } from "../services/api";
 
-const devices = [
-  {
-    id: "DEV-001",
-    name: "Turbine Temperature Sensor",
-    type: "Temperature",
-    status: "Online",
-    lastSeen: "Just now",
-  },
-  {
-    id: "DEV-002",
-    name: "Factory Humidity Sensor",
-    type: "Humidity",
-    status: "Online",
-    lastSeen: "Just now",
-  },
-  {
-    id: "DEV-003",
-    name: "Pressure Monitoring Unit",
-    type: "Pressure",
-    status: "Offline",
-    lastSeen: "12 minutes ago",
-  },
-  {
-    id: "DEV-004",
-    name: "Motor Vibration Sensor",
-    type: "Vibration",
-    status: "Online",
-    lastSeen: "Just now",
-  },
-];
+function formatLastSeen(timestamp) {
+  if (!timestamp) return "Unknown";
 
-function DeviceStatus() {
+  const date = new Date(timestamp);
+
+  if (Number.isNaN(date.getTime())) return "Unknown";
+
+  return date.toLocaleString();
+}
+
+function getDeviceStatus(timestamp) {
+  if (!timestamp) return "Offline";
+
+  const elapsed = Date.now() - new Date(timestamp).getTime();
+
+  // Consider a device online only if telemetry arrived
+  // within the last 60 seconds.
+  return elapsed >= 0 && elapsed <= 60000 ? "Online" : "Offline";
+}
+
+function DeviceStatus({ fullPage = false }) {
+  const [devices, setDevices] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+
+  
+  const loadDevices = useCallback(async () => {
+    setLoading(true);
+
+    try {
+      setError("");
+      const data = await getTelemetryDevices();
+      setDevices(data);
+    } catch (err) {
+      setError(err.message || "Unable to load devices");
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    loadDevices();
+
+    const interval = setInterval(loadDevices, 15000);
+
+    return () => clearInterval(interval);
+  }, [loadDevices]);
+
   const onlineCount = devices.filter(
-    (device) => device.status === "Online"
+    (device) => getDeviceStatus(device.timestamp) === "Online"
   ).length;
 
   const offlineCount = devices.length - onlineCount;
 
   return (
-    <div className="panel-card device-panel">
-
+    <div className={`panel-card device-panel ${fullPage ? "device-page" : ""}`}>
       <div className="panel-heading">
         <div>
-          <h3>Device Monitoring</h3>
+          <h3>{fullPage ? "Devices" : "Device Monitoring"}</h3>
           <p className="panel-subtitle">
-            Connected factory devices
+            Live sensor data from MongoDB
           </p>
         </div>
 
-        <Cpu size={22} color="#38bdf8" />
+        <button
+          type="button"
+          onClick={loadDevices}
+          title="Refresh devices"
+          disabled={loading}
+          style={{
+            background: "transparent",
+            border: "none",
+            color: "#38bdf8",
+            cursor: "pointer",
+          }}
+        >
+          <RefreshCw
+            size={19}
+            className={loading ? "refresh-spinning" : ""}
+          />
+        </button>
       </div>
 
       <div className="device-summary">
@@ -69,51 +109,77 @@ function DeviceStatus() {
         </div>
 
         <div>
-          <span className="summary-number">
-            {devices.length}
-          </span>
+          <span className="summary-number">{devices.length}</span>
           <span className="summary-label">Total</span>
         </div>
       </div>
 
+      {loading && (
+        <p className="panel-subtitle">Loading devices...</p>
+      )}
+
+      {error && (
+        <p style={{ color: "#f87171" }}>
+          {error}
+        </p>
+      )}
+
+      {!loading && !error && devices.length === 0 && (
+        <p className="panel-subtitle">
+          No telemetry devices found.
+        </p>
+      )}
+
       <div className="device-list">
-        {devices.map((device) => (
-          <div className="device-row" key={device.id}>
+        {devices.map((device) => {
+          const status = getDeviceStatus(device.timestamp);
+          const sensorType =
+            device.metadata?.sensorType || device.unit || "Sensor";
+          const location = device.metadata?.location;
 
-            <div className="device-icon">
-              <Activity size={19} />
+          return (
+            <div className="device-row" key={device.sensorId}>
+              <div className="device-icon">
+                <Activity size={19} />
+              </div>
+
+              <div className="device-info">
+                <strong>{device.sensorId}</strong>
+                <span>
+                  {sensorType}
+                  {location ? ` · ${location}` : ""}
+                </span>
+                <span>
+                  Latest reading: {device.value ?? "N/A"}{" "}
+                  {device.unit || ""}
+                </span>
+              </div>
+
+              <div className="device-status-info">
+                <span
+                  className={`device-badge ${
+                    status === "Online"
+                      ? "device-online"
+                      : "device-offline"
+                  }`}
+                >
+                  {status === "Online" ? (
+                    <Wifi size={12} />
+                  ) : (
+                    <WifiOff size={12} />
+                  )}
+                  {status}
+                </span>
+
+                <small>
+                  <Clock size={11} />
+                  {formatLastSeen(device.timestamp)}
+                </small>
+              </div>
             </div>
-
-            <div className="device-info">
-              <strong>{device.name}</strong>
-              <span>
-                {device.id} · {device.type}
-              </span>
-            </div>
-
-            <div className="device-status-info">
-              <span className={`device-badge ${
-                device.status === "Online"
-                  ? "device-online"
-                  : "device-offline"
-              }`}>
-                {device.status === "Online"
-                  ? <Wifi size={12} />
-                  : <WifiOff size={12} />
-                }
-                {device.status}
-              </span>
-
-              <small>
-                <Clock size={11} />
-                {device.lastSeen}
-              </small>
-            </div>
-
-          </div>
-        ))}
+          );
+        })}
       </div>
-
     </div>
   );
 }

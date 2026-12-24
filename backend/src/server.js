@@ -1,3 +1,4 @@
+
 import { createServer } from 'node:http';
 import app from './app.js';
 import {
@@ -5,7 +6,11 @@ import {
   closeWebSocketGateway,
 } from './websocket/index.js';
 import { env } from './config/env.js';
-import { connectDB, disconnectDB } from './config/db.js';
+import {
+  connectDB,
+  disconnectDB,
+  ensureTelemetryTimeSeriesCollection,
+} from './config/db.js';
 import { logger } from './utils/logger.js';
 import { ruleExecutionService } from './services/ruleExecution.service.js';
 
@@ -13,7 +18,23 @@ let server;
 
 const startServer = async () => {
   try {
-    // Start Express HTTP listener
+    // Connect to MongoDB before starting the HTTP listener.
+    const conn = await connectDB();
+
+    if (conn) {
+      // Create or verify native Time-Series collection.
+      await ensureTelemetryTimeSeriesCollection();
+
+      // Load active workflows after database initialization.
+      const result = await ruleExecutionService.loadActiveWorkflows();
+      logger.info('Active workflows loaded:', result);
+    } else {
+      logger.warn(
+        'MongoDB unavailable. Starting backend in development fallback mode.'
+      );
+    }
+
+    // Start Express HTTP listener.
     server = createServer(app);
     attachWebSocketGateway(server);
 
@@ -21,29 +42,21 @@ const startServer = async () => {
       logger.info(
         `NexusFlow backend listening on port ${env.PORT} in ${env.NODE_ENV} mode`
       );
-      logger.info(`Health check available at http://localhost:${env.PORT}/api/health`);
+      logger.info(
+        `Health check available at http://localhost:${env.PORT}/api/health`
+      );
     });
+  } catch (error) {
+    logger.error('Failed to start server:', error);
+    await disconnectDB();
+    process.exit(1);
+  }
+};
 
-    // Initialize MongoDB connection
-    connectDB()
-      .then(async (conn) => {
-        if (conn) {
-          const result = await ruleExecutionService.loadActiveWorkflows();
-          logger.info('Active workflows loaded:', result);
-        }
-      })
-      .catch((err) => {
-        logger.warn(`Initial MongoDB connection failed: ${err.message}`);
-      });
-      } catch (error) {
-        logger.error('Failed to start server:', error);
-        process.exit(1);
-      }
-    };
-
-// Graceful shutdown handling
+// Graceful shutdown handling.
 const gracefulShutdown = async (signal) => {
   logger.info(`Received ${signal}. Shutting down gracefully...`);
+
   ruleExecutionService.stop();
   await closeWebSocketGateway();
 
@@ -54,9 +67,10 @@ const gracefulShutdown = async (signal) => {
       process.exit(0);
     });
 
-    // Force shutdown after 10 seconds if hanging
     setTimeout(() => {
-      logger.error('Could not close connections in time, forcefully shutting down');
+      logger.error(
+        'Could not close connections in time, forcefully shutting down'
+      );
       process.exit(1);
     }, 10000);
   } else {
@@ -78,4 +92,3 @@ process.on('uncaughtException', (error) => {
 });
 
 startServer();
-

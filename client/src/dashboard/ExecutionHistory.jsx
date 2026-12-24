@@ -79,11 +79,7 @@ function ExecutionHistory() {
   return (
     <section className="execution-history">
       <div className="history-header">
-        <div>
-          <h2>Execution History</h2>
-          <p>Track previous workflow executions and results.</p>
-        </div>
-
+        <p>Track previous workflow executions and results.</p>
         <button
           className="primary-button"
           onClick={fetchHistory}

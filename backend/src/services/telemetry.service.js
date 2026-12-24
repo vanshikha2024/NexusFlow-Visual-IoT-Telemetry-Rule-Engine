@@ -16,7 +16,7 @@ export class TelemetryService {
     try {
       const result = await this.repo.insertTelemetry(data);
       recordSingleIngestion();
-      telemetryStreamService.handleLiveTelemetry(result);
+      await telemetryStreamService.handleLiveTelemetry(result);
 
       logger.debug(
         `Ingested telemetry for sensor "${result.metadata?.sensorId}": value=${result.value}`
@@ -34,9 +34,11 @@ export class TelemetryService {
       const result = await this.repo.insertManyTelemetry(records);
       recordBulkIngestion(result.insertedCount);
       if (Array.isArray(result.documents)) {
-        result.documents.forEach((record) => {
-          telemetryStreamService.handleLiveTelemetry(record);
-        });
+        await Promise.all(
+          result.documents.map((record) =>
+            telemetryStreamService.handleLiveTelemetry(record)
+          )
+        );
       }
       logger.info(
         `Bulk ingested ${result.insertedCount} telemetry records`

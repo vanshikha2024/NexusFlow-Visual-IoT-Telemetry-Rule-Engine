@@ -5,6 +5,7 @@ import { workflowRepository } from '../repositories/workflow.repository.js';
 import { telemetryStreamService } from './telemetryStream.service.js';
 import { isConnected } from '../config/db.js';
 import { logger } from '../utils/logger.js';
+import { executionHistoryRepository } from '../repositories/executionHistory.repository.js';
 
 /**
  * Extracts unique sensor/device identifiers configured on a compiled workflow's source nodes.
@@ -604,7 +605,104 @@ export class RuleExecutionService {
    *   unknownSource?: boolean
    * }}
    */
-  evaluateTelemetry(event, meta = {}) {
+
+  async persistLiveExecution({
+  entry,
+  sensorId,
+  telemetry,
+  status,
+  triggered,
+  alerts = [],
+  emissions = {},
+  errors = {},
+  timestamp = new Date().toISOString(),
+  pipelineError = null,
+}) {
+  try {
+    const nodes = Array.isArray(entry.workflow?.nodes)
+      ? entry.workflow.nodes
+      : [];
+
+    const nodeMap = new Map(
+      nodes.map((node) => [
+        node.id,
+        node.label ||
+        node.data?.label ||
+          node.data?.name ||
+          node.type ||
+          'Workflow Node',
+      ])
+    );
+
+    const nodeIds = new Set([
+      ...Object.keys(emissions),
+      ...Object.keys(errors),
+    ]);
+
+    const executionLog = Array.from(nodeIds).map((nodeId) => {
+      const nodeErrors = errors[nodeId] || [];
+      const nodeEmissions = emissions[nodeId] || [];
+
+      return {
+        nodeId,
+        nodeName: nodeMap.get(nodeId) || 'Workflow Node',
+        output: nodeEmissions.length
+          ? nodeEmissions[nodeEmissions.length - 1]
+          : null,
+        status: nodeErrors.length ? 'failed' : 'success',
+        error: nodeErrors.map((item) => item.message).join('; '),
+      };
+    });
+
+    if (pipelineError) {
+      executionLog.push({
+        nodeId: 'pipeline',
+        nodeName: 'Pipeline Evaluation',
+        output: null,
+        status: 'failed',
+        error: pipelineError,
+      });
+    }
+
+    const allErrors = Object.values(errors).flat();
+    const errorMessage = [
+      ...allErrors.map((item) => item.message),
+      ...(pipelineError ? [pipelineError] : []),
+    ].filter(Boolean).join('; ');
+
+    await executionHistoryRepository.createExecution({
+      workflowId: entry.workflowId,
+      workflowName: entry.workflowName,
+      status:
+        errors && Object.keys(errors).length > 0
+          ? 'failed'
+          : status === 'EVALUATION_ERROR' || status === 'PIPELINE_ERROR'
+          ? 'failed'
+          : 'completed',
+      mode: 'live',
+      results: {
+        sensorId,
+        telemetry,
+        evaluationStatus: status,
+        triggered,
+        alertCount: alerts.length,
+        alerts,
+        emissions,
+        errors,
+        timestamp,
+      },
+      executionLog,
+      error: errorMessage,
+      executedAt: new Date(timestamp),
+    });
+  } catch (error) {
+    // History failures must never interrupt live telemetry processing.
+    logger.error(
+      `Failed to persist live execution history for workflow "${entry.workflowId}": ${error.message}`
+    );
+  }
+}
+  async evaluateTelemetry(event, meta = {}) {
     this.stats.totalEvaluations += 1;
 
     if (!event || typeof event !== 'object') {
@@ -708,12 +806,39 @@ export class RuleExecutionService {
         }
         const beforeAlertCount = context.dispatchedAlerts.length;
         const beforeErrorCount = this._countContextErrors(context);
+        const beforeEmissions = context.getAllEmissions();
+        const beforeErrors = context.getErrors();
 
         // Ensure sample carries canonical sensorId expected by dataSource.handler.js
         const sampleForPipeline =
           event.sensorId === sensorId ? event : { ...event, sensorId };
 
         context.feed(sensorId, sampleForPipeline);
+
+        const afterEmissions = context.getAllEmissions();
+        const afterErrors = context.getErrors();
+
+        const emissionDelta = {};
+        const errorDelta = {};
+
+        for (const [nodeId, items] of Object.entries(afterEmissions)) {
+          const previousCount = beforeEmissions[nodeId]?.length || 0;
+          const newItems = items.slice(previousCount);
+
+          if (newItems.length) {
+            emissionDelta[nodeId] = newItems;
+          }
+        }
+
+        for (const [nodeId, items] of Object.entries(afterErrors)) {
+          const previousCount = beforeErrors[nodeId]?.length || 0;
+          const newItems = items.slice(previousCount);
+
+          if (newItems.length) {
+            errorDelta[nodeId] = newItems;
+          }
+        }
+        
 
         const afterErrorCount = this._countContextErrors(context);
         const hadNewErrors = afterErrorCount > beforeErrorCount;
@@ -738,6 +863,17 @@ export class RuleExecutionService {
           : 'RULE_NOT_MATCHED';
 
         entry.lastEvaluationStatus = evalStatus;
+        await this.persistLiveExecution({
+          entry,
+          sensorId,
+          telemetry: sampleForPipeline,
+          status: evalStatus,
+          triggered,
+          alerts: newRawAlerts,
+          emissions: emissionDelta,
+          errors: errorDelta,
+          timestamp: evalTimestamp,
+        });
 
         for (const rawAlert of newRawAlerts) {
           const formattedResult = this._formatRuleExecutionResult(
@@ -765,6 +901,16 @@ export class RuleExecutionService {
       } catch (err) {
         this.stats.totalRuntimeErrors += 1;
         entry.lastEvaluationStatus = 'PIPELINE_ERROR';
+        await this.persistLiveExecution({
+          entry,
+          sensorId,
+          telemetry: event,
+          status: 'PIPELINE_ERROR',
+          triggered: false,
+          alerts: [],
+          pipelineError: err.message,
+          timestamp: new Date().toISOString(),
+        });
         logger.error(
           `Pipeline evaluation error for workflow "${entry.workflowId}" (sensor "${sensorId}"): ${err.message}`
         );
