@@ -1,164 +1,18 @@
 import { authenticatedFetch } from "../services/authenticatedFetch";
 
-import { useEffect, useState } from "react";
+import { useState } from "react";
+import useLiveAlertHistory from "../hooks/useLiveAlertHistory";
 import { RefreshCw } from "lucide-react";
 
 const API_URL = import.meta.env.VITE_SERVER_URL || "http://localhost:5000";
 
-function getAlertEvents(executions) {
-  const events = [];
-
-  executions.forEach((execution) => {
-    const executionId = execution._id || execution.id;
-    const alertStatuses = execution.alertStatuses || {};
-
-    (execution.results?.alerts || []).forEach((alert, index) => {
-      const alertKey = `alert-${index}`;
-
-      events.push({
-        id: `${executionId}-${alertKey}`,
-        executionId,
-        alertKey,
-        title: alert.isMock
-          ? "SMS Alert Simulated"
-          : "SMS Alert Triggered",
-        message:
-          alert.config?.message ||
-          alert.message ||
-          "SMS notification event.",
-        workflow: execution.workflowName,
-        mode: execution.mode,
-        severity: "Warning",
-        time: alert.timestamp || execution.executedAt,
-        status: alertStatuses[alertKey] || "new",
-      });
-    });
-
-    (execution.executionLog || []).forEach((node, index) => {
-      const name = (node.nodeName || "").toLowerCase();
-      const output = node.output || {};
-
-      let title = "";
-      let message = "";
-      let severity = "Info";
-
-      if (name.includes("threshold") && node.output === true) {
-        title = "Threshold Condition Triggered";
-        message = "A workflow threshold condition was met.";
-        severity = "Warning";
-      } else if (name.includes("telegram") && output.delivered === true) {
-        title = "Telegram Alert Delivered";
-        message = "Telegram notification was delivered successfully.";
-      } else if (name.includes("webhook") && output.delivered === true) {
-        title = "Webhook Delivered";
-        message = `Webhook returned HTTP ${output.statusCode ?? "success"}.`;
-      } else if (
-        ["sms", "telegram", "webhook"].some((type) =>
-          name.includes(type)
-        ) &&
-        node.status === "failed"
-      ) {
-        title = "Notification Failed";
-        message = node.error || "Notification delivery failed.";
-        severity = "Critical";
-      }
-
-      if (title) {
-        const alertKey = `log-${index}`;
-
-        events.push({
-          id: `${executionId}-${alertKey}`,
-          executionId,
-          alertKey,
-          title,
-          message,
-          workflow: execution.workflowName,
-          mode: execution.mode,
-          severity,
-          time: execution.executedAt,
-          status: alertStatuses[alertKey] || "new",
-        });
-      }
-    });
-  });
-
-  return events.sort(
-    (a, b) => new Date(b.time) - new Date(a.time)
-  );
-}
-
 export default function AlertHistory({ fullPage = false }) {
-  const [alerts, setAlerts] = useState([]);
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState("");
+  const { alerts, setAlerts, loading, error, setError, refreshAlerts } =
+    useLiveAlertHistory();
   const [search, setSearch] = useState("");
   const [severityFilter, setSeverityFilter] = useState("all");
   const [statusFilter, setStatusFilter] = useState("all");
   const [updatingId, setUpdatingId] = useState("");
-
-  const fetchAlerts = async () => {
-    try {
-      setLoading(true);
-      setError("");
-
-      const response = await authenticatedFetch(
-        `${API_URL}/api/execution-history?limit=50`
-      );
-
-      if (!response.ok) {
-        throw new Error(`Request failed: ${response.status}`);
-      }
-
-      const result = await response.json();
-      setAlerts(getAlertEvents(result.data?.executions || []));
-    } catch (err) {
-      console.error("Failed to fetch alerts:", err);
-      setError("Unable to load alerts. Please try again.");
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  useEffect(() => {
-    let cancelled = false;
-
-    const loadAlerts = async () => {
-      try {
-        setLoading(true);
-
-        const response = await authenticatedFetch(
-          `${API_URL}/api/execution-history?limit=50`
-        );
-
-        if (!response.ok) {
-          throw new Error(`Request failed: ${response.status}`);
-        }
-
-        const result = await response.json();
-
-        if (!cancelled) {
-          setAlerts(getAlertEvents(result.data?.executions || []));
-          setError("");
-        }
-      } catch (err) {
-        console.error("Failed to fetch alerts:", err);
-
-        if (!cancelled) {
-          setError("Unable to load alerts. Please try again.");
-        }
-      } finally {
-        if (!cancelled) {
-          setLoading(false);
-        }
-      }
-    };
-
-    void loadAlerts();
-
-    return () => {
-      cancelled = true;
-    };
-  }, []);
 
   const updateStatus = async (alert, nextStatus) => {
     try {
@@ -184,6 +38,8 @@ export default function AlertHistory({ fullPage = false }) {
         throw new Error(result.message || "Unable to update alert status.");
       }
 
+      // Invalidate an older GET that may still be in flight.
+      refreshAlerts({ invalidate: true });
       setAlerts((currentAlerts) =>
         currentAlerts.map((item) =>
           item.id === alert.id
@@ -243,7 +99,7 @@ export default function AlertHistory({ fullPage = false }) {
 
         <button
           type="button"
-          onClick={fetchAlerts}
+          onClick={() => refreshAlerts({ manual: true })}
           disabled={loading}
         >
           <RefreshCw size={16} />

@@ -2,6 +2,7 @@
 import { ExecutionHistory } from '../models/executionHistory.model.js';
 import { isConnected } from '../config/db.js';
 import { ApiError } from '../utils/apiError.js';
+import { publishExecutionHistoryChange } from '../services/executionHistoryEvents.service.js';
 
 export class ExecutionHistoryRepository {
   constructor(options = {}) {
@@ -43,6 +44,12 @@ export class ExecutionHistoryRepository {
     };
   }
 
+  _publishChange(doc) {
+    const formatted = this._formatDocument(doc);
+    if (formatted) publishExecutionHistoryChange();
+    return formatted;
+  }
+
   async createExecution(data) {
     this._ensureDatabaseAvailable();
 
@@ -52,11 +59,11 @@ export class ExecutionHistoryRepository {
         const record = { ...data, id, _id: id };
 
         this._mockStore.push(record);
-        return this._formatDocument(record);
+        return this._publishChange(record);
       }
 
       const execution = await this.model.create(data);
-      return this._formatDocument(execution);
+      return this._publishChange(execution);
     } catch (err) {
       if (err instanceof ApiError) throw err;
 
@@ -107,7 +114,7 @@ export class ExecutionHistoryRepository {
           [alertKey]: status,
         };
 
-        return this._formatDocument(record);
+        return this._publishChange(record);
       }
 
       const execution = await this.model.findByIdAndUpdate(
@@ -120,7 +127,7 @@ export class ExecutionHistoryRepository {
         { new: true, runValidators: true }
       );
 
-      return execution ? this._formatDocument(execution) : null;
+      return this._publishChange(execution);
     } catch (err) {
       if (err instanceof ApiError) throw err;
 

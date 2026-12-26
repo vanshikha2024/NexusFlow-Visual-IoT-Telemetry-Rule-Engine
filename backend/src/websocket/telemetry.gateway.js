@@ -1,5 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { WebSocketServer, WebSocket } from 'ws';
+import { auditTime } from 'rxjs';
+import { getExecutionHistoryChanges } from '../services/executionHistoryEvents.service.js';
 import { env } from '../config/env.js';
 import { logger } from '../utils/logger.js';
 import { telemetryStreamService } from '../services/telemetryStream.service.js';
@@ -89,6 +91,7 @@ export class TelemetryWebSocketGateway {
     this.clients = new Map();
     this.telemetrySubscription = null;
     this.workflowActivitySubscription = null;
+    this.executionHistorySubscription = null;
     this.stats = {
       connections: 0,
       messagesReceived: 0,
@@ -185,6 +188,14 @@ export class TelemetryWebSocketGateway {
             type: 'workflow_activity',
             payload: activity,
           });
+        });
+      });
+
+    this.executionHistorySubscription =
+      getExecutionHistoryChanges().pipe(auditTime(250)).subscribe(() => {
+        this.clients.forEach((client, socket) => {
+          if (client.auth?.type !== 'subscriber') return;
+          safeSendJson(socket, { type: 'execution_history_changed' });
         });
       });
 
@@ -390,9 +401,12 @@ export class TelemetryWebSocketGateway {
 
       if (Array.isArray(result.alerts)) {
         result.alerts.forEach((alert) => {
-          this.broadcastTelemetry({
-            type: 'rule_execution',
-            ...alert,
+          this.clients.forEach((client, subscriber) => {
+            if (client.auth?.type !== 'subscriber') return;
+            safeSendJson(subscriber, {
+              type: 'rule_execution',
+              payload: alert,
+            });
           });
         });
       }
@@ -438,6 +452,8 @@ export class TelemetryWebSocketGateway {
     this.telemetrySubscription = null;
     this.workflowActivitySubscription?.unsubscribe();
     this.workflowActivitySubscription = null;
+    this.executionHistorySubscription?.unsubscribe();
+    this.executionHistorySubscription = null;
 
     if (this.httpServer && this.upgradeHandler) {
       this.httpServer.off('upgrade', this.upgradeHandler);

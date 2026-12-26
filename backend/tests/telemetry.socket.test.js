@@ -4,6 +4,7 @@ import { createServer } from 'node:http';
 import { once } from 'node:events';
 import { WebSocket } from 'ws';
 import { telemetryRepository } from '../src/repositories/telemetry.repository.js';
+import { executionHistoryRepository } from '../src/repositories/executionHistory.repository.js';
 
 import {
   attachWebSocketGateway,
@@ -124,7 +125,9 @@ test(
 
         if (
           frame.type === 'telemetry' ||
-          frame.type === 'workflow_activity'
+          frame.type === 'workflow_activity' ||
+          frame.type === 'execution_history_changed' ||
+          frame.type === 'rule_execution'
         ) {
           deviceBroadcasts.push(frame);
         }
@@ -214,193 +217,39 @@ test(
       assert.equal(stats.accepted, 3);
       assert.equal(stats.rejected, 2);
 
-    } finally {
-      for (const socket of [subscriber, device]) {
-        if (
-          socket &&
-          socket.readyState !== WebSocket.CLOSED
-        ) {
-          const closed = new Promise((resolve) => {
-            socket.once('close', resolve);
-          });
 
-          socket.on('error', () => {});
-          socket.terminate();
+      // Persisted history and status changes also reach browser clients.
+      // Mock store prevents the test from writing to a real MongoDB.
+      executionHistoryRepository.setStore([]);
 
-          await closed;
-        }
-      }
-
-      try {
-        await closeWebSocketGateway();
-
-        if (httpServer.listening) {
-          await new Promise((resolve) => {
-            httpServer.close(resolve);
-          });
-        }
-      } finally {
-        telemetryRepository.resetCollection();
-      }
-    }
-  }
-);test(
-  'Authenticated WebSocket ingestion and subscriber broadcasts',
-  async (t) => {
-    const auth = setupTestAuthentication(t);
-    setupTestDeviceAuthentication(t);
-
-    const httpServer = createServer();
-    const persistedRecords = [];
-
-    let subscriber;
-    let device;
-
-    const sensorId = 'socket-test-single';
-
-    telemetryRepository.setCollection({
-      insertOne: async (doc) => {
-        persistedRecords.push(doc);
-
-        return {
-          acknowledged: true,
-          insertedId: `socket-test-${persistedRecords.length}`,
-        };
-      },
-    });
-
-    try {
-      const gateway = attachWebSocketGateway(httpServer);
-
-      await new Promise((resolve) => {
-        httpServer.listen(0, '127.0.0.1', resolve);
+      const createdNotice = waitForFrames(
+        subscriber, 1,
+        (frame) => frame.type === 'execution_history_changed'
+      );
+      const execution = await executionHistoryRepository.createExecution({
+        workflowName: 'Alert notification test',
+        executedAt: new Date(),
+        results: { alerts: [{ type: 'sms', isMock: true }] },
       });
+      await createdNotice;
 
-      const address = httpServer.address();
-      const url = `ws://127.0.0.1:${address.port}/ws`;
-
-      // Authenticated browser subscriber.
-      subscriber = new WebSocket(url, {
-        headers: {
-          Cookie: auth.cookie,
-          Origin: auth.origin,
-        },
-      });
-
-      await once(subscriber, 'open');
-
-      // Authenticated hardware producer.
-      device = new WebSocket(url, {
-        headers: {
-          'X-Device-Key': testDeviceKey(sensorId),
-          'X-Sensor-Id': sensorId,
-        },
-      });
-
-      await once(device, 'open');
-
-      assert.equal(
-        gateway.getStats().connectedClients,
-        2
+      const statusNotice = waitForFrames(
+        subscriber, 1,
+        (frame) => frame.type === 'execution_history_changed'
       );
-
-      const deviceBroadcasts = [];
-
-      device.on('message', (raw) => {
-        const frame = JSON.parse(raw.toString());
-
-        if (
-          frame.type === 'telemetry' ||
-          frame.type === 'workflow_activity'
-        ) {
-          deviceBroadcasts.push(frame);
-        }
-      });
-
-      // Reject telemetry submitted by a browser.
-      const browserError = waitForFrames(
-        subscriber,
-        1,
-        (frame) => frame.code === 'FORBIDDEN'
+      await executionHistoryRepository.updateAlertStatus(
+        execution.id, 'alert-0', 'acknowledged'
       );
+      await statusNotice;
 
-      subscriber.send(JSON.stringify({
-        type: 'telemetry',
-        payload: {
-          sensorId,
-          value: 99,
-        },
-      }));
+      const saved = await executionHistoryRepository.findById(execution.id);
+      assert.equal(saved.alertStatuses['alert-0'], 'acknowledged');
 
-      await browserError;
-
-      assert.equal(persistedRecords.length, 0);
-
-      // Reject sensor impersonation.
-      const mismatchError = waitForFrames(
-        device,
-        1,
-        (frame) => frame.code === 'SENSOR_MISMATCH'
-      );
-
-      device.send(JSON.stringify({
-        type: 'telemetry',
-        payload: {
-          sensorId: 'another-sensor',
-          value: 99,
-        },
-      }));
-
-      await mismatchError;
-
-      assert.equal(persistedRecords.length, 0);
-
-      // Accept authenticated telemetry.
-      const broadcasts = waitForFrames(
-        subscriber,
-        3,
-        (frame) =>
-          frame.type === 'telemetry' &&
-          frame.payload?.sensorId === sensorId
-      );
-
-      const acknowledgements = waitForFrames(
-        device,
-        3,
-        (frame) => frame.type === 'telemetry_ack'
-      );
-
-      for (const value of [25, 30, 31]) {
-        device.send(JSON.stringify({
-          type: 'telemetry',
-          payload: {
-            sensorId,
-            value,
-            timestamp: new Date().toISOString(),
-          },
-        }));
-      }
-
-      const [received, acks] = await Promise.all([
-        broadcasts,
-        acknowledgements,
-      ]);
-
-      assert.deepEqual(
-        received.map((frame) => frame.payload.value)
-          .sort((a, b) => a - b),
-        [25, 30, 31]
-      );
-
-      assert.equal(acks.length, 3);
-      assert.equal(persistedRecords.length, 3);
+      // Allow delivery to settle before asserting that the producer
+      // received no private subscription messages.
+      await new Promise((resolve) => setTimeout(resolve, 50));
       assert.equal(deviceBroadcasts.length, 0);
 
-      const stats = gateway.getStats();
-
-      assert.equal(stats.accepted, 3);
-      assert.equal(stats.rejected, 2);
-
     } finally {
       for (const socket of [subscriber, device]) {
         if (
@@ -428,6 +277,7 @@ test(
         }
       } finally {
         telemetryRepository.resetCollection();
+        executionHistoryRepository.resetStore();
       }
     }
   }
