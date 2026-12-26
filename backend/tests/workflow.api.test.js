@@ -1,13 +1,18 @@
 import { describe, it, before, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
-import request from 'supertest';
 import app from '../src/app.js';
 import { workflowRepository } from '../src/repositories/workflow.repository.js';
 import { telemetryRepository } from '../src/repositories/telemetry.repository.js';
+import { setupTestAuthentication } from './helpers/authenticatedRequest.js';
 
 describe('Day 6: Visual Workflow API & Graph JSON Contract Tests', () => {
   let mockWorkflowStore = [];
   let mockTelemetryStore = [];
+  let auth;
+
+  beforeEach((t) => {
+    auth = setupTestAuthentication(t);
+  });
 
   before(() => {
     // Inject mock stores so tests run deterministically without requiring external MongoDB daemon
@@ -88,7 +93,7 @@ describe('Day 6: Visual Workflow API & Graph JSON Contract Tests', () => {
       metadata: { author: 'Ankit Singh', tags: ['turbine', 'safety'] },
     };
 
-    const res = await request(app)
+    const res = await auth.request(app)
       .post('/api/workflows')
       .send(payload)
       .expect('Content-Type', /json/)
@@ -146,7 +151,7 @@ describe('Day 6: Visual Workflow API & Graph JSON Contract Tests', () => {
       ],
     };
 
-    const res = await request(app)
+    const res = await auth.request(app)
       .post('/api/workflows')
       .send(payload)
       .expect(201);
@@ -158,7 +163,7 @@ describe('Day 6: Visual Workflow API & Graph JSON Contract Tests', () => {
   });
 
   it('POST /api/workflows rejects missing or empty workflow name with 400', async () => {
-    const res = await request(app)
+    const res = await auth.request(app)
       .post('/api/workflows')
       .send({
         nodes: [{ id: 'n1', type: 'dataSource' }],
@@ -172,7 +177,7 @@ describe('Day 6: Visual Workflow API & Graph JSON Contract Tests', () => {
   });
 
   it('POST /api/workflows rejects missing or empty nodes array with 400', async () => {
-    const res = await request(app)
+    const res = await auth.request(app)
       .post('/api/workflows')
       .send({
         name: 'Empty Workflow',
@@ -194,7 +199,7 @@ describe('Day 6: Visual Workflow API & Graph JSON Contract Tests', () => {
       ],
     };
 
-    const res = await request(app)
+    const res = await auth.request(app)
       .post('/api/workflows')
       .send(payload)
       .expect(400);
@@ -216,7 +221,7 @@ describe('Day 6: Visual Workflow API & Graph JSON Contract Tests', () => {
       ],
     };
 
-    const res = await request(app)
+    const res = await auth.request(app)
       .post('/api/workflows')
       .send(payload)
       .expect(400);
@@ -233,7 +238,7 @@ describe('Day 6: Visual Workflow API & Graph JSON Contract Tests', () => {
       edges: [{ source: 'node_loop', target: 'node_loop' }],
     };
 
-    const res = await request(app)
+    const res = await auth.request(app)
       .post('/api/workflows')
       .send(payload)
       .expect(400);
@@ -262,7 +267,7 @@ describe('Day 6: Visual Workflow API & Graph JSON Contract Tests', () => {
       ],
     });
 
-    const res = await request(app)
+    const res = await auth.request(app)
       .get(`/api/workflows/${seed.id}`)
       .expect('Content-Type', /json/)
       .expect(200);
@@ -276,7 +281,7 @@ describe('Day 6: Visual Workflow API & Graph JSON Contract Tests', () => {
   });
 
   it('GET /api/workflows/:id returns 404 Not Found for non-existent ID', async () => {
-    const res = await request(app)
+    const res = await auth.request(app)
       .get('/api/workflows/non_existent_wf_id')
       .expect('Content-Type', /json/)
       .expect(404);
@@ -306,7 +311,7 @@ describe('Day 6: Visual Workflow API & Graph JSON Contract Tests', () => {
     });
 
     // 1. List all
-    const allRes = await request(app)
+    const allRes = await auth.request(app)
       .get('/api/workflows')
       .expect(200);
 
@@ -315,7 +320,7 @@ describe('Day 6: Visual Workflow API & Graph JSON Contract Tests', () => {
     assert.equal(allRes.body.data.workflows.length, 3);
 
     // 2. Filter by status=draft
-    const draftRes = await request(app)
+    const draftRes = await auth.request(app)
       .get('/api/workflows?status=draft')
       .expect(200);
 
@@ -356,7 +361,7 @@ describe('Day 6: Visual Workflow API & Graph JSON Contract Tests', () => {
       ],
     };
 
-    const res = await request(app)
+    const res = await auth.request(app)
       .put(`/api/workflows/${initial.id}`)
       .send(updatePayload)
       .expect('Content-Type', /json/)
@@ -371,13 +376,13 @@ describe('Day 6: Visual Workflow API & Graph JSON Contract Tests', () => {
     assert.equal(res.body.data.edges.length, 2);
 
     // Verify updated on retrieval
-    const getRes = await request(app).get(`/api/workflows/${initial.id}`).expect(200);
+    const getRes = await auth.request(app).get(`/api/workflows/${initial.id}`).expect(200);
     assert.equal(getRes.body.data.version, 2);
     assert.equal(getRes.body.data.name, 'Updated Production Flow');
   });
 
   it('PUT /api/workflows/:id returns 404 when attempting to update non-existent workflow', async () => {
-    const res = await request(app)
+    const res = await auth.request(app)
       .put('/api/workflows/fake_wf_id_999')
       .send({
         name: 'New Name',
@@ -399,7 +404,7 @@ describe('Day 6: Visual Workflow API & Graph JSON Contract Tests', () => {
       edges: [{ source: 'n1', target: 'n2' }],
     });
 
-    const res = await request(app)
+    const res = await auth.request(app)
       .put(`/api/workflows/${initial.id}`)
       .send({
         nodes: [{ id: 'n1', type: 'dataSource' }],
@@ -422,7 +427,7 @@ describe('Day 6: Visual Workflow API & Graph JSON Contract Tests', () => {
       edges: [],
     });
 
-    const res = await request(app)
+    const res = await auth.request(app)
       .put(`/api/workflows/${initial.id}`)
       .send({
         edges: [{ source: 'n1', target: 'missing_node' }],
@@ -445,7 +450,7 @@ describe('Day 6: Visual Workflow API & Graph JSON Contract Tests', () => {
       nodes: [{ id: 'n1', type: 'math' }],
     });
 
-    const res = await request(app)
+    const res = await auth.request(app)
       .put(`/api/workflows/${initial.id}`)
       .send({
         nodes: [{ id: 'n1', type: 'math' }],
@@ -466,14 +471,14 @@ describe('Day 6: Visual Workflow API & Graph JSON Contract Tests', () => {
       nodes: [{ id: 'n1', type: 'dataSource' }],
     });
 
-    const delRes = await request(app)
+    const delRes = await auth.request(app)
       .delete(`/api/workflows/${initial.id}`)
       .expect(200);
 
     assert.equal(delRes.body.success, true);
     assert.equal(delRes.body.data.deleted, true);
 
-    await request(app)
+    await auth.request(app)
       .get(`/api/workflows/${initial.id}`)
       .expect(404);
   });
@@ -482,7 +487,7 @@ describe('Day 6: Visual Workflow API & Graph JSON Contract Tests', () => {
   // 6. Root /api Endpoint Includes Workflow Routes
   // --------------------------------------------------------------------------
   it('GET /api exposes workflow endpoints in service metadata directory', async () => {
-    const res = await request(app).get('/api').expect(200);
+    const res = await auth.request(app).get('/api').expect(200);
     assert.ok(res.body.data.endpoints.createWorkflow);
     assert.ok(res.body.data.endpoints.getWorkflowById);
     assert.ok(res.body.data.endpoints.updateWorkflow);
@@ -491,7 +496,7 @@ describe('Day 6: Visual Workflow API & Graph JSON Contract Tests', () => {
 
   it('persists active and paused lifecycle status without incrementing workflow version', async () => {
     // Create a valid workflow.
-    const createRes = await request(app)
+    const createRes = await auth.request(app)
       .post('/api/workflows')
       .send({
         name: 'Lifecycle Persistence Test',
@@ -527,7 +532,7 @@ describe('Day 6: Visual Workflow API & Graph JSON Contract Tests', () => {
 
     try {
       // START: runtime should start and database status should become active.
-      const startRes = await request(app)
+      const startRes = await auth.request(app)
         .post(`/api/workflows/${workflowId}/start`)
         .expect(200);
 
@@ -541,7 +546,7 @@ describe('Day 6: Visual Workflow API & Graph JSON Contract Tests', () => {
       assert.equal(activeWorkflow.version, initialVersion);
 
       // STOP: database status should become paused.
-      const stopRes = await request(app)
+      const stopRes = await auth.request(app)
         .post(`/api/workflows/${workflowId}/stop`)
         .expect(200);
 
@@ -556,7 +561,7 @@ describe('Day 6: Visual Workflow API & Graph JSON Contract Tests', () => {
     } finally {
       // Ensure no runtime pipeline is left running if an assertion fails.
       const activeRuntime = (
-        await request(app).get('/api/workflows/runtime/active').expect(200)
+        await auth.request(app).get('/api/workflows/runtime/active').expect(200)
       ).body.data.workflows;
 
       const isStillActive = activeRuntime.some(
@@ -565,7 +570,7 @@ describe('Day 6: Visual Workflow API & Graph JSON Contract Tests', () => {
       );
 
       if (isStillActive) {
-        await request(app)
+        await auth.request(app)
           .post(`/api/workflows/${workflowId}/stop`);
       }
     }

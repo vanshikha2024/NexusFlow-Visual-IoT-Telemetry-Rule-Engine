@@ -82,8 +82,43 @@ export class NexusFlowLogicCompiler {
     // 2. Build Observables in Topological Order
     for (const nodeId of plan.topologicalOrder) {
       const node = plan.nodesById.get(nodeId);
-      const nodeType = String(node.type || '').trim().toLowerCase();
-      const factory = this.handlerFactories[nodeType] || resolveHandlerFactory(node);
+      const rawNodeType = String(node.type || '')
+        .trim()
+        .toLowerCase();
+
+      const nodeLabel = String(node.data?.label || node.label || '')
+        .trim()
+        .toLowerCase();
+
+      const frontendNodeTypes = {
+        datasource: {
+          'temperature sensor': 'temperaturesensor',
+          'humidity sensor': 'humiditysensor',
+          'turbine sensor': 'turbinesensor',
+        },
+        math: {
+          'moving average': 'movingaverage',
+          'threshold condition': 'threshold',
+        },
+        action: {
+          'sms alert': 'smsalert',
+          'telegram alert': 'telegram',
+          'webhook': 'webhook',
+        },
+      };
+
+      const nodeType =
+        frontendNodeTypes[rawNodeType]?.[nodeLabel] ||
+        rawNodeType;
+
+      const compilerNode = {
+        ...node,
+        type: nodeType === rawNodeType ? node.type : nodeType,
+      };
+
+      const factory =
+        this.handlerFactories[nodeType] ||
+        resolveHandlerFactory(compilerNode);
 
       if (!factory) {
         compileErrors.push({
@@ -97,7 +132,11 @@ export class NexusFlowLogicCompiler {
       if (node.isSource) {
         // Source node: creates root Observable
         try {
-          const source$ = factory(node, context, compileOptions).pipe(share());
+          const source$ = factory(
+            compilerNode,
+            context,
+            compileOptions
+          ).pipe(share());
           observables.set(node.id, source$);
         } catch (err) {
           compileErrors.push({
@@ -128,7 +167,11 @@ export class NexusFlowLogicCompiler {
             : merge(...upstreamObservables);
 
         try {
-          const operator = factory(node, context, compileOptions);
+          const operator = factory(
+            compilerNode,
+            context,
+            compileOptions
+          );
           const current$ = input$.pipe(operator, share());
           observables.set(node.id, current$);
 
@@ -379,6 +422,12 @@ export class NexusFlowLogicCompiler {
 }
 
 export const defaultCompiler = new NexusFlowLogicCompiler();
+export const liveCompiler = new NexusFlowLogicCompiler({
+  handlerFactories: {
+    webhook: createWebhookSink,
+    telegram: createTelegramSink,
+  },
+});
 
 export const productionCompiler = new NexusFlowLogicCompiler({
   handlerFactories: {

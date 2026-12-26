@@ -1,11 +1,14 @@
 import { Subject } from 'rxjs';
-import { defaultCompiler } from '../compiler/index.js';
+import { liveCompiler } from '../compiler/logicCompiler.js';
 import { ExecutionContext } from '../compiler/executionContext.js';
 import { workflowRepository } from '../repositories/workflow.repository.js';
 import { telemetryStreamService } from './telemetryStream.service.js';
 import { isConnected } from '../config/db.js';
 import { logger } from '../utils/logger.js';
 import { executionHistoryRepository } from '../repositories/executionHistory.repository.js';
+import {
+  publishWorkflowActivity,
+} from './workflowActivity.service.js';
 
 /**
  * Extracts unique sensor/device identifiers configured on a compiled workflow's source nodes.
@@ -60,7 +63,7 @@ export class RuleExecutionService {
    * @param {boolean} [options.autoRegister=true]
    */
   constructor(options = {}) {
-    this.compiler = options.compiler || defaultCompiler;
+    this.compiler = options.compiler || liveCompiler;
     this.workflowRepo = options.workflowRepo || workflowRepository;
     this.streamService = options.streamService || telemetryStreamService;
     this.evaluatorId = options.evaluatorId || 'rule-execution-service';
@@ -193,7 +196,6 @@ export class RuleExecutionService {
     const pendingAlerts = [];
     const executionContext = new ExecutionContext({
       maxHistory: typeof options.maxHistory === 'number' ? options.maxHistory : 200,
-      onAlert: (alert) => pendingAlerts.push(alert),
     });
     let compiled;
 
@@ -255,6 +257,13 @@ export class RuleExecutionService {
     };
 
     this.activePipelines.set(workflowId, entry);
+    compiled.context.onEmission = (nodeId) => {
+      publishWorkflowActivity({
+        workflowId,
+        nodeId,
+        timestamp: new Date().toISOString(),
+      });
+    };
 
     for (const sensorId of sensorIds) {
       if (!this.sensorIndex.has(sensorId)) {
@@ -801,60 +810,36 @@ export class RuleExecutionService {
       }
 
       try {
-        if (Array.isArray(entry.pendingAlerts)) {
-          entry.pendingAlerts.length = 0;
-        }
-        const beforeAlertCount = context.dispatchedAlerts.length;
-        const beforeErrorCount = this._countContextErrors(context);
-        const beforeEmissions = context.getAllEmissions();
-        const beforeErrors = context.getErrors();
-
-        // Ensure sample carries canonical sensorId expected by dataSource.handler.js
         const sampleForPipeline =
-          event.sensorId === sensorId ? event : { ...event, sensorId };
+          event.sensorId === sensorId
+            ? event
+            : { ...event, sensorId };
 
-        context.feed(sensorId, sampleForPipeline);
+        const execution = await context.runTrackedExecution(
+          sensorId,
+          sampleForPipeline
+        );
 
-        const afterEmissions = context.getAllEmissions();
-        const afterErrors = context.getErrors();
+        const emissionDelta = execution.emissions;
+        const errorDelta = execution.errors;
+        const newRawAlerts = execution.alerts;
 
-        const emissionDelta = {};
-        const errorDelta = {};
+        const errorCount = Object.values(errorDelta)
+          .reduce((total, items) => total + items.length, 0);
 
-        for (const [nodeId, items] of Object.entries(afterEmissions)) {
-          const previousCount = beforeEmissions[nodeId]?.length || 0;
-          const newItems = items.slice(previousCount);
+        const hadNewErrors = errorCount > 0;
 
-          if (newItems.length) {
-            emissionDelta[nodeId] = newItems;
-          }
-        }
-
-        for (const [nodeId, items] of Object.entries(afterErrors)) {
-          const previousCount = beforeErrors[nodeId]?.length || 0;
-          const newItems = items.slice(previousCount);
-
-          if (newItems.length) {
-            errorDelta[nodeId] = newItems;
-          }
-        }
-        
-
-        const afterErrorCount = this._countContextErrors(context);
-        const hadNewErrors = afterErrorCount > beforeErrorCount;
         if (hadNewErrors) {
-          this.stats.totalRuntimeErrors += afterErrorCount - beforeErrorCount;
+          this.stats.totalRuntimeErrors += errorCount;
         }
 
         const evalTimestamp = new Date().toISOString();
+
         entry.eventsEvaluated += 1;
         entry.lastEvaluatedAt = evalTimestamp;
+
         this.stats.totalMatchedDeliveries += 1;
         evaluatedWorkflowIds.push(entry.workflowId);
-
-        const newRawAlerts = Array.isArray(entry.pendingAlerts)
-          ? entry.pendingAlerts.splice(0, entry.pendingAlerts.length)
-          : context.dispatchedAlerts.slice(beforeAlertCount);
         const triggered = newRawAlerts.length > 0;
         const evalStatus = triggered
           ? 'RULE_TRIGGERED'

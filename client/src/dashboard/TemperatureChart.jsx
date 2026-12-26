@@ -14,11 +14,24 @@ import useTelemetry from "../hooks/useTelemetry";
 function TemperatureChart() {
   const { sensors, loading, error, liveConnected } = useTelemetry();
 
-  const temperatureSensor = sensors.find((sensor) =>
-    sensor.records.some((record) =>
-      ["°C", "C", "Celsius"].includes(record.unit)
-    )
-  );
+  const temperatureSensor = sensors
+    .map((sensor) => ({
+      ...sensor,
+      records: sensor.records
+        .filter((record) =>
+          ["°C", "C", "Celsius"].includes(record.unit)
+        )
+        .sort(
+          (a, b) =>
+            new Date(b.timestamp) - new Date(a.timestamp)
+        ),
+    }))
+    .filter((sensor) => sensor.records.length > 0)
+    .sort(
+      (a, b) =>
+        new Date(b.records[0].timestamp) -
+        new Date(a.records[0].timestamp)
+    )[0];
 
   const records = temperatureSensor?.records || [];
 

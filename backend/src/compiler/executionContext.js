@@ -1,4 +1,5 @@
 import { Subject } from 'rxjs';
+import { AsyncLocalStorage } from 'node:async_hooks';
 
 /**
  * NexusFlow Logic Compiler - Runtime Execution Context
@@ -15,6 +16,8 @@ export class ExecutionContext {
     this.errors = new Map(); // nodeId -> Array<Error>
     this.subscriptions = [];
     this.isDisposed = false;
+    this.onEmission = null;
+    this.executionStorage = new AsyncLocalStorage();
     this.onAlert = typeof options.onAlert === 'function'
       ? options.onAlert
       : null;
@@ -40,13 +43,51 @@ export class ExecutionContext {
    * @param {string} sensorId
    * @param {number|Object} sample
    */
-  feed(sensorId, sample) {
-    if (this.isDisposed) {
-      throw new Error(`Cannot feed sample into disposed ExecutionContext (${this.contextId}).`);
-    }
-    const subject = this.getOrCreateSensorSubject(sensorId);
-    subject.next(sample);
+
+  async runTrackedExecution(sensorId, sample) {
+    const execution = {
+      alerts: [],
+      emissions: {},
+      errors: {},
+      pendingActions: new Set(),
+    };
+
+    return this.executionStorage.run(execution, async () => {
+      this.feed(sensorId, sample);
+
+      while (execution.pendingActions.size > 0) {
+        await Promise.allSettled([
+          ...execution.pendingActions,
+        ]);
+      }
+
+      return execution;
+    });
   }
+
+  trackAction(task) {
+    const execution = this.executionStorage.getStore();
+    const promise = Promise.resolve().then(task);
+
+    if (execution) {
+      execution.pendingActions.add(promise);
+
+      const cleanup = () => {
+        execution.pendingActions.delete(promise);
+      };
+
+      promise.then(cleanup, cleanup);
+    }
+
+    return promise;
+  }
+    feed(sensorId, sample) {
+      if (this.isDisposed) {
+        throw new Error(`Cannot feed sample into disposed ExecutionContext (${this.contextId}).`);
+      }
+      const subject = this.getOrCreateSensorSubject(sensorId);
+      subject.next(sample);
+    }
 
   /**
    * Records a mock alert triggered by an action/sink node.
@@ -55,9 +96,15 @@ export class ExecutionContext {
    */
   recordAlert(alert) {
     this.dispatchedAlerts.push(alert);
+
+    const execution = this.executionStorage.getStore();
+
+    if (execution) {
+      execution.alerts.push(alert);
+    }
+
     this.onAlert?.(alert);
   }
-
   /**
    * Returns a copy of all dispatched mock alerts.
    *
@@ -82,10 +129,24 @@ export class ExecutionContext {
    */
   recordEmission(nodeId, item) {
     if (!nodeId) return;
+
     if (!this.emissions.has(nodeId)) {
       this.emissions.set(nodeId, []);
     }
+
     this.emissions.get(nodeId).push(item);
+
+    const execution = this.executionStorage.getStore();
+
+    if (execution) {
+      if (!execution.emissions[nodeId]) {
+        execution.emissions[nodeId] = [];
+      }
+
+      execution.emissions[nodeId].push(item);
+    }
+
+    this.onEmission?.(nodeId, item);
   }
 
   /**
@@ -119,14 +180,27 @@ export class ExecutionContext {
    */
   recordError(nodeId, error) {
     const id = nodeId || 'unknown';
+
     if (!this.errors.has(id)) {
       this.errors.set(id, []);
     }
+
     const errObj =
       error instanceof Error
         ? { message: error.message, stack: error.stack }
         : { message: String(error) };
+
     this.errors.get(id).push(errObj);
+
+    const execution = this.executionStorage.getStore();
+
+    if (execution) {
+      if (!execution.errors[id]) {
+        execution.errors[id] = [];
+      }
+
+      execution.errors[id].push(errObj);
+    }
   }
 
   /**

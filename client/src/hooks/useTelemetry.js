@@ -52,13 +52,23 @@ const fetchTelemetry = useCallback(async () => {
 
   // Initial REST loading and periodic refresh.
   useEffect(() => {
-    fetchTelemetry();
+    let cancelled = false;
+
+    const initialLoad = async () => {
+      await fetchTelemetry();
+    };
+
+    if (!cancelled) {
+      void initialLoad();
+    }
 
     const intervalId = setInterval(fetchTelemetry, 5000);
 
-    return () => clearInterval(intervalId);
+    return () => {
+      cancelled = true;
+      clearInterval(intervalId);
+    };
   }, [fetchTelemetry]);
-
   // Native WebSocket connection.
   useEffect(() => {
     let socket;

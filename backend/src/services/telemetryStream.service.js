@@ -133,6 +133,19 @@ export class TelemetryStreamService {
       };
     }
 
+    let persisted = false;
+
+    if (options.persist === true) {
+      if (typeof this.persistenceHandler !== 'function') {
+        throw new Error(
+          'Telemetry persistence handler is unavailable'
+        );
+      }
+
+      await this.persistenceHandler(event);
+      persisted = true;
+    }
+
     this.stats.totalAccepted += 1;
     this.stats.lastEventAt = event.timestamp;
 
@@ -158,17 +171,6 @@ export class TelemetryStreamService {
     }
 
     this.stats.totalAlertsTriggered += alerts.length;
-
-    let persisted = false;
-
-    if (options.persist === true && typeof this.persistenceHandler === 'function') {
-      try {
-        await this.persistenceHandler(event);
-        persisted = true;
-      } catch (error) {
-        logger.warn(`Telemetry persistence failed: ${error.message}`);
-      }
-    }
 
     return {
       accepted: true,

@@ -9,6 +9,25 @@ import {
   getDatabaseName,
   isConnected,
 } from '../src/config/db.js';
+import {
+  createBenchmarkApp,
+} from './benchmarkApp.js';
+import { Device } from '../src/models/device.model.js';
+
+import {
+  issueDeviceKey,
+} from '../src/services/deviceAuth.service.js';
+
+import {
+  createBenchmarkCredentials,
+} from './benchmarkCredentials.js';
+import {
+  ensureTelemetryTimeSeriesCollection,
+} from '../src/config/db.js';
+
+import {
+  telemetryContract,
+} from '../src/config/database.contract.js';
 
 const BENCHMARK_DB = (process.env.BENCHMARK_DB || 'mock').toLowerCase();
 
@@ -84,7 +103,7 @@ class BenchmarkClient {
     this.agent.destroy();
   }
 
-  request(path, body) {
+  request(path, body, apiKey) {
     return new Promise((resolve, reject) => {
       const payload = JSON.stringify(body);
       const started = process.hrtime.bigint();
@@ -99,6 +118,7 @@ class BenchmarkClient {
           headers: {
             'Content-Type': 'application/json',
             'Content-Length': Buffer.byteLength(payload),
+            ...(apiKey ? { 'X-Device-Key': apiKey } : {}),
           },
         },
         (res) => {
@@ -170,8 +190,8 @@ const runWorkers = async (tasks, concurrency) => {
 const scenarioSlug = (scenario) =>
   scenario.toLowerCase().replace(/[^a-z0-9]+/g, '-');
 
-const makeRecord = (scenario, index, runId) => ({
-  sensorId: `${runId}-${scenarioSlug(scenario)}-sensor-${index % 100}`,
+const makeRecord = (scenario, index, runId, sensorIndex) => ({
+  sensorId: `${runId}-${scenarioSlug(scenario)}-sensor-${sensorIndex % 100}`,
   value: Number((20 + (index % 100) * 0.5).toFixed(2)),
   unit: 'celsius',
   timestamp: new Date().toISOString(),
@@ -188,6 +208,7 @@ const runScenario = async ({
   batchSize,
   client,
   runId,
+  deviceKeys,
 }) => {
   if (global.gc) global.gc();
 
@@ -198,13 +219,19 @@ const runScenario = async ({
     const records = Array.from(
       { length: batchSize },
       (_, recordIndex) =>
-        makeRecord(name, taskIndex * batchSize + recordIndex, runId)
+        makeRecord(
+          name,
+          taskIndex * batchSize + recordIndex,
+          runId,
+          taskIndex
+        )
     );
 
     return () =>
       client.request(
         batchSize === 1 ? '/api/telemetry' : '/api/telemetry/bulk',
-        batchSize === 1 ? records[0] : records
+        batchSize === 1 ? records[0] : records,
+        deviceKeys.get(records[0].sensorId)
       );
   });
 
@@ -278,6 +305,10 @@ const runBenchmarks = async () => {
   let client;
   let databaseConnectedByBenchmark = false;
   const results = [];
+  const benchmarkCredentials =
+    createBenchmarkCredentials();
+
+  const deviceKeys = new Map();
 
   try {
     if (BENCHMARK_DB === 'mongodb') {
@@ -291,11 +322,21 @@ const runBenchmarks = async () => {
       }
 
       databaseConnectedByBenchmark = !wasConnected;
+      await ensureTelemetryTimeSeriesCollection(
+        telemetryContract
+      );
     } else {
       telemetryRepository.setCollection(mockCollection);
     }
 
-    server = http.createServer(app);
+    const benchmarkApp =
+      BENCHMARK_DB === 'mock'
+        ? createBenchmarkApp(
+            benchmarkCredentials.verifyDevice
+          )
+        : app;
+
+    server = http.createServer(benchmarkApp);
 
     await new Promise((resolve, reject) => {
       server.once('error', reject);
@@ -362,11 +403,42 @@ const runBenchmarks = async () => {
       );
 
       if (mockCollection) mockCollection.clear();
+        for (
+          let j = 0;
+          j < Math.min(scenario.taskCount, 100);
+          j++
+        ) {
+          const sensorId =
+            `${runId}-${scenarioSlug(scenario.name)}-sensor-${j}`;
+
+          if (BENCHMARK_DB === 'mock') {
+            deviceKeys.set(
+              sensorId,
+              benchmarkCredentials.issueKey(sensorId)
+            );
+          } else {
+            await Device.create({
+              sensorId,
+              name: sensorId,
+              sensorType: 'temperature',
+              description: 'NexusFlow benchmark device',
+              enabled: true,
+            });
+
+            const credential = await issueDeviceKey(sensorId);
+
+            deviceKeys.set(
+              sensorId,
+              credential.apiKey
+            );
+          }
+        }
 
       const result = await runScenario({
         ...scenario,
         client,
         runId,
+        deviceKeys,
       });
 
       result.apiReportedPersisted = result.persisted;
@@ -407,6 +479,8 @@ const runBenchmarks = async () => {
     if (databaseConnectedByBenchmark) {
       await disconnectDB();
     }
+    benchmarkCredentials.clear();
+    deviceKeys.clear();
   }
 
   console.log('\n=== THROUGHPUT AND RECORD ACCOUNTING ===');

@@ -1,7 +1,5 @@
-
 import { useCallback, useEffect, useState } from "react";
 import {
-  Cpu,
   Wifi,
   WifiOff,
   Clock,
@@ -51,11 +49,35 @@ function DeviceStatus({ fullPage = false }) {
   }, []);
 
   useEffect(() => {
-    loadDevices();
+    let cancelled = false;
+
+    const initialLoad = async () => {
+      try {
+        const data = await getTelemetryDevices();
+
+        if (!cancelled) {
+          setDevices(data);
+          setError("");
+        }
+      } catch (err) {
+        if (!cancelled) {
+          setError(err.message || "Unable to load devices");
+        }
+      } finally {
+        if (!cancelled) {
+          setLoading(false);
+        }
+      }
+    };
+
+    void initialLoad();
 
     const interval = setInterval(loadDevices, 15000);
 
-    return () => clearInterval(interval);
+    return () => {
+      cancelled = true;
+      clearInterval(interval);
+    };
   }, [loadDevices]);
 
   const onlineCount = devices.filter(

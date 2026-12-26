@@ -20,11 +20,35 @@ export default function TelemetryMetrics() {
   };
 
   useEffect(() => {
-    fetchMetrics();
+    let cancelled = false;
+
+    const initialLoad = async () => {
+      try {
+        const data = await getTelemetryMetrics();
+
+        if (!cancelled) {
+          setMetrics(data);
+          setError("");
+        }
+      } catch (err) {
+        if (!cancelled) {
+          setError(err.message);
+        }
+      } finally {
+        if (!cancelled) {
+          setLoading(false);
+        }
+      }
+    };
+
+    void initialLoad();
 
     const interval = setInterval(fetchMetrics, 5000);
 
-    return () => clearInterval(interval);
+    return () => {
+      cancelled = true;
+      clearInterval(interval);
+    };
   }, []);
 
   if (loading) return <p>Loading telemetry metrics...</p>;

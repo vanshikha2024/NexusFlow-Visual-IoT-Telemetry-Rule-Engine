@@ -1,7 +1,6 @@
-
 import { Handle, Position } from "@xyflow/react";
 
-export default function CustomNode({ data, selected }) {
+export default function CustomNode({ data = {}, selected }) {
   const isSource = data.category === "Data Sources";
   const isAction = data.category === "Actions";
 

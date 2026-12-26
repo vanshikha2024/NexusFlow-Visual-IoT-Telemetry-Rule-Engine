@@ -6,7 +6,7 @@ import {
   beforeEach,
 } from "node:test";
 import assert from "node:assert/strict";
-import request from "supertest";
+import { setupTestAuthentication } from './helpers/authenticatedRequest.js';
 import { telemetryService } from "../src/services/telemetry.service.js";
 import { telegramService } from "../src/services/telegram.service.js";
 import { webhookService } from "../src/services/webhook.service.js";
@@ -19,6 +19,11 @@ import {
 describe("Workflow Execution API", () => {
   const mockWorkflowStore = [];
   const mockExecutionStore = [];
+  let auth;
+
+  beforeEach((t) => {
+    auth = setupTestAuthentication(t);
+  });
 
   let mockTelemetryValue = 65;
   let mockTelemetryMissing = false;
@@ -129,7 +134,7 @@ describe("Workflow Execution API", () => {
       ],
     });
 
-    const response = await request(app)
+    const response = await auth.request(app)
       .post(`/api/workflows/${workflow.id}/execute`)
       .expect(200);
 
@@ -180,7 +185,7 @@ it("sends a Telegram alert when the threshold is true", async () => {
     ],
   });
 
-  const response = await request(app)
+  const response = await auth.request(app)
     .post(`/api/workflows/${workflow.id}/execute`)
     .expect(200);
 
@@ -225,7 +230,7 @@ it("skips Telegram delivery when the threshold is false", async () => {
     ],
   });
 
-  const response = await request(app)
+  const response = await auth.request(app)
     .post(`/api/workflows/${workflow.id}/execute`)
     .expect(200);
 
@@ -268,7 +273,7 @@ it("sends a webhook when the upstream threshold is true", async () => {
     ],
   });
 
-  const response = await request(app)
+  const response = await auth.request(app)
     .post(`/api/workflows/${workflow.id}/execute`)
     .expect(200);
 
@@ -328,7 +333,7 @@ it("skips webhook delivery when the upstream threshold is false", async () => {
     ],
   });
 
-  const response = await request(app)
+  const response = await auth.request(app)
     .post(`/api/workflows/${workflow.id}/execute`)
     .expect(200);
 
@@ -366,7 +371,7 @@ it("skips webhook delivery when the upstream threshold is false", async () => {
       ],
     });
 
-    const response = await request(app)
+    const response = await auth.request(app)
       .post(`/api/workflows/${workflow.id}/execute`)
       .expect(400);
 
@@ -418,7 +423,7 @@ it("skips webhook delivery when the upstream threshold is false", async () => {
       ],
     });
 
-    const response = await request(app)
+    const response = await auth.request(app)
       .post(`/api/workflows/${workflow.id}/execute`)
       .expect(404);
 
@@ -504,7 +509,7 @@ it("skips webhook delivery when the upstream threshold is false", async () => {
       ],
     });
 
-    const response = await request(app)
+    const response = await auth.request(app)
       .post(`/api/workflows/${workflow.id}/execute`)
       .expect(200);
     assert.equal(response.body.data.status, "completed");

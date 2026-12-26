@@ -137,42 +137,68 @@ export const createProductionMovingAverageOperator = (
       })
     );
 };
+const runTrackedAction = (context, task) => {
+  if (typeof context?.trackAction === 'function') {
+    return context.trackAction(task);
+  }
 
+  return Promise.resolve().then(task);
+};
 
 /**
  * Production Telegram sink.
  * Sends a real Telegram message for each incoming event.
  */
-export const createTelegramSink = (node, context, options = {}) => {
+export const createTelegramSink = (
+  node,
+  context,
+  options = {}
+) => {
   const config = node.config || {};
   const service = options.telegramService || telegramService;
   const message = config.message || 'NexusFlow workflow alert';
 
   return (source$) =>
     source$.pipe(
-        mergeMap((event) => {
+      mergeMap((event) => {
         if (event?.thresholdPassed !== true) {
-            return from([]);
+          return from([]);
         }
 
-        return defer(() => from(service.sendMessage(message))).pipe(
-          map((result) => {
-            const output = {
-              ...result,
-              nodeId: node.id,
-              input: event,
-            };
+        return defer(() =>
+          from(
+            runTrackedAction(context, async () => {
+              try {
+                const result = await service.sendMessage(message);
 
-            context?.recordEmission?.(node.id, output);
-            context?.recordAlert?.({
-              type: 'telegram',
-              nodeId: node.id,
-              message,
-              ...result,
-            });
+                const output = {
+                  ...result,
+                  nodeId: node.id,
+                  input: event,
+                };
 
-            return output;
-          })
+                context?.recordEmission?.(node.id, output);
+
+                context?.recordAlert?.({
+                  ...result,
+                  type: 'telegram',
+                  nodeId: node.id,
+                  message,
+                  telemetry: event,
+                  sampleValue: event.value,
+                  isMock: false,
+                  status: 'DISPATCHED',
+                });
+
+                return output;
+              } catch (error) {
+                context?.recordError?.(node.id, error);
+                return null;
+              }
+            })
+          )
+        ).pipe(
+          filter((result) => result !== null)
         );
       })
     );
@@ -182,7 +208,11 @@ export const createTelegramSink = (node, context, options = {}) => {
  * Production webhook sink.
  * Uses the existing WebhookService security validations.
  */
-export const createWebhookSink = (node, context, options = {}) => {
+export const createWebhookSink = (
+  node,
+  context,
+  options = {}
+) => {
   const config = node.config || {};
   const service = options.webhookService || webhookService;
 
@@ -190,12 +220,17 @@ export const createWebhookSink = (node, context, options = {}) => {
     source$.pipe(
       mergeMap((event) => {
         if (event?.thresholdPassed !== true) {
-            return from([]);
+          return from([]);
         }
+
         const workflowId = options.workflowId || 'unknown';
         const workflowName = options.workflowName || 'Workflow';
+
         const nodeName =
-          node.data?.label || node.label || node.type || 'Webhook';
+          node.data?.label ||
+          node.label ||
+          node.type ||
+          'Webhook';
 
         const payload = {
           workflowId: String(workflowId),
@@ -208,29 +243,41 @@ export const createWebhookSink = (node, context, options = {}) => {
 
         return defer(() =>
           from(
-            service.sendWebhook({
-              url: config.url,
-              method: config.method || 'POST',
-              payload,
+            runTrackedAction(context, async () => {
+              try {
+                const result = await service.sendWebhook({
+                  url: config.url,
+                  method: config.method || 'POST',
+                  payload,
+                });
+
+                const output = {
+                  ...result,
+                  nodeId: node.id,
+                  input: event,
+                };
+
+                context?.recordEmission?.(node.id, output);
+
+                context?.recordAlert?.({
+                  ...result,
+                  type: 'webhook',
+                  nodeId: node.id,
+                  telemetry: event,
+                  sampleValue: event.value,
+                  isMock: false,
+                  status: 'DISPATCHED',
+                });
+
+                return output;
+              } catch (error) {
+                context?.recordError?.(node.id, error);
+                return null;
+              }
             })
           )
         ).pipe(
-          map((result) => {
-            const output = {
-              ...result,
-              nodeId: node.id,
-              input: event,
-            };
-
-            context?.recordEmission?.(node.id, output);
-            context?.recordAlert?.({
-              type: 'webhook',
-              nodeId: node.id,
-              ...result,
-            });
-
-            return output;
-          })
+          filter((result) => result !== null)
         );
       })
     );

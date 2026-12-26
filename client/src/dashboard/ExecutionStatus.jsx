@@ -35,11 +35,49 @@ function ExecutionStatus() {
   }, []);
 
   useEffect(() => {
-    fetchWorkflows();
+    let cancelled = false;
+
+    const initialLoad = async () => {
+      try {
+        const result = await getWorkflows();
+
+        const workflowList = Array.isArray(result)
+          ? result
+          : result?.workflows || [];
+
+        if (!cancelled) {
+          setWorkflows(
+            [...workflowList]
+              .sort(
+                (a, b) =>
+                  new Date(b.updatedAt || b.createdAt || 0) -
+                  new Date(a.updatedAt || a.createdAt || 0)
+              )
+              .slice(0, 5)
+          );
+          setError("");
+        }
+      } catch (err) {
+        console.error("Workflow status fetch failed:", err);
+
+        if (!cancelled) {
+          setError(err.message || "Unable to load workflows");
+        }
+      } finally {
+        if (!cancelled) {
+          setLoading(false);
+        }
+      }
+    };
+
+    void initialLoad();
 
     const intervalId = setInterval(fetchWorkflows, 10000);
 
-    return () => clearInterval(intervalId);
+    return () => {
+      cancelled = true;
+      clearInterval(intervalId);
+    };
   }, [fetchWorkflows]);
 
   const formatTime = (date) => {

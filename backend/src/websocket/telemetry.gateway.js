@@ -1,9 +1,22 @@
-
 import { randomUUID } from 'node:crypto';
 import { WebSocketServer, WebSocket } from 'ws';
 import { env } from '../config/env.js';
 import { logger } from '../utils/logger.js';
 import { telemetryStreamService } from '../services/telemetryStream.service.js';
+import {
+  telemetryRepository,
+} from '../repositories/telemetry.repository.js';
+import {
+  getWorkflowActivityStream,
+} from '../services/workflowActivity.service.js';
+import {
+  authenticateWebSocket,
+  revalidateWebSocket,
+} from './websocketAuth.js';
+
+import {
+  getTelemetrySensorId,
+} from '../middleware/deviceAuth.middleware.js';
 
 const SUPPORTED_WS_PATHS = new Set([env.WS_PATH, '/ws']);
 
@@ -75,6 +88,7 @@ export class TelemetryWebSocketGateway {
     this.heartbeatTimer = null;
     this.clients = new Map();
     this.telemetrySubscription = null;
+    this.workflowActivitySubscription = null;
     this.stats = {
       connections: 0,
       messagesReceived: 0,
@@ -89,13 +103,15 @@ export class TelemetryWebSocketGateway {
     }
 
     this.httpServer = httpServer;
+    telemetryStreamService.persistenceHandler =
+      (event) => telemetryRepository.insertTelemetry(event);
 
     this.wss = new WebSocketServer({
       noServer: true,
       maxPayload: this.maxPayloadBytes,
     });
 
-    this.upgradeHandler = (request, socket, head) => {
+     this.upgradeHandler = async (request, socket, head) => {
       let pathname;
 
       try {
@@ -112,20 +128,64 @@ export class TelemetryWebSocketGateway {
         return;
       }
 
-      this.wss.handleUpgrade(request, socket, head, (ws) => {
-        this.wss.emit('connection', ws, request);
-      });
+      const wss = this.wss;
+      const onSocketError = () => socket.destroy();
+
+      socket.on('error', onSocketError);
+
+      try {
+        const auth = await authenticateWebSocket(request);
+
+        if (socket.destroyed || this.wss !== wss || !wss) {
+          socket.destroy();
+          return;
+        }
+
+        socket.removeListener('error', onSocketError);
+
+        wss.handleUpgrade(request, socket, head, (ws) => {
+          wss.emit('connection', ws, request, auth);
+        });
+      } catch (error) {
+        if (socket.destroyed) return;
+
+        const status =
+          error.statusCode === 403 ? 403 :
+          error.statusCode === 401 ? 401 : 503;
+
+        const reason =
+          status === 403 ? 'Forbidden' :
+          status === 401 ? 'Unauthorized' :
+          'Service Unavailable';
+
+        socket.end(
+          `HTTP/1.1 ${status} ${reason}\r\n` +
+          'Connection: close\r\n' +
+          'Content-Length: 0\r\n\r\n'
+        );
+      }
     };
 
     httpServer.on('upgrade', this.upgradeHandler);
 
-    this.wss.on('connection', (socket, request) => {
-      this.handleConnection(socket, request);
+    this.wss.on('connection', (socket, request, auth) => {
+      this.handleConnection(socket, request, auth);
     });
 
     this.telemetrySubscription =
       telemetryStreamService.getStream().subscribe((event) => {
         this.broadcastTelemetry(event);
+      });
+
+    this.workflowActivitySubscription =
+      getWorkflowActivityStream().subscribe((activity) => {
+        this.clients.forEach((client, socket) => {
+          if (client.auth?.type !== 'subscriber') return;
+          safeSendJson(socket, {
+            type: 'workflow_activity',
+            payload: activity,
+          });
+        });
       });
 
     this.heartbeatTimer = setInterval(() => {
@@ -141,7 +201,26 @@ export class TelemetryWebSocketGateway {
         }
 
         client.isAlive = false;
+
+        if (socket.readyState !== WebSocket.OPEN) return;
+
         socket.ping();
+
+        if (client.revalidating) return;
+
+        client.revalidating = true;
+
+        revalidateWebSocket(client.auth)
+          .catch(() => {
+            this.clients.delete(socket);
+
+          if (socket.readyState === WebSocket.OPEN) {
+            socket.close(1008, 'Authentication expired');
+          }
+        })
+        .finally(() => {
+          client.revalidating = false;
+        });
       });
     }, this.heartbeatIntervalMs);
 
@@ -151,12 +230,14 @@ export class TelemetryWebSocketGateway {
     return this;
   }
 
-  handleConnection(socket, request) {
+  handleConnection(socket, request, auth) {
     const connectionId = randomUUID();
 
     this.clients.set(socket, {
       connectionId,
       isAlive: true,
+      auth,
+      revalidating: false,
     });
 
     this.stats.connections += 1;
@@ -213,12 +294,76 @@ export class TelemetryWebSocketGateway {
       return;
     }
 
+    const client = this.clients.get(socket);
+
+    if (!client || client.auth?.type !== 'device') {
+      this.stats.rejected += 1;
+
+      safeSendJson(socket, {
+        type: 'error',
+        code: 'FORBIDDEN',
+        message: 'Only authenticated devices can submit telemetry.',
+      });
+
+      return;
+    }
+
+    let sensorId;
+
+    try {
+      sensorId = getTelemetrySensorId(frame.payload);
+    } catch {
+      this.stats.rejected += 1;
+
+      safeSendJson(socket, {
+        type: 'error',
+        code: 'VALIDATION_ERROR',
+        message: 'Invalid or conflicting telemetry sensor IDs.',
+      });
+
+      return;
+    }
+
+    if (sensorId !== client.auth.sensorId) {
+      this.stats.rejected += 1;
+
+      safeSendJson(socket, {
+        type: 'error',
+        code: 'SENSOR_MISMATCH',
+        message: 'Device cannot submit telemetry for another sensor.',
+      });
+
+      return;
+    }
+
+    try {
+      await revalidateWebSocket(client.auth);
+    } catch {
+      this.stats.rejected += 1;
+
+      this.clients.delete(socket);
+
+      if (socket.readyState === WebSocket.OPEN) {
+        socket.close(1008, 'Authentication expired');
+      }
+
+      return;
+    }
+
+    if (
+      socket.readyState !== WebSocket.OPEN ||
+      this.clients.get(socket) !== client
+    ) {
+      return;
+    }
+
     try {
       const result = await telemetryStreamService.handleLiveTelemetry(
         frame.payload,
         {
           clientId: this.clients.get(socket)?.connectionId,
           channel: 'websocket',
+          persist: true,
         }
       );
 
@@ -270,6 +415,7 @@ export class TelemetryWebSocketGateway {
     };
 
     this.clients.forEach((client, socket) => {
+      if (client.auth?.type !== 'subscriber') return;
       safeSendJson(socket, message);
     });
   }
@@ -290,6 +436,8 @@ export class TelemetryWebSocketGateway {
 
     this.telemetrySubscription?.unsubscribe();
     this.telemetrySubscription = null;
+    this.workflowActivitySubscription?.unsubscribe();
+    this.workflowActivitySubscription = null;
 
     if (this.httpServer && this.upgradeHandler) {
       this.httpServer.off('upgrade', this.upgradeHandler);

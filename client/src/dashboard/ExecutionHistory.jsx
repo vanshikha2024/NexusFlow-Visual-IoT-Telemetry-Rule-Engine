@@ -1,4 +1,4 @@
-
+import { authenticatedFetch } from "../services/authenticatedFetch";
 import { useEffect, useState } from "react";
 import {
   RefreshCw,
@@ -26,7 +26,7 @@ function ExecutionHistory() {
       setLoading(true);
       setError("");
 
-      const response = await fetch(
+      const response = await authenticatedFetch(
         `${API_URL}/api/execution-history`
       );
 
@@ -52,7 +52,7 @@ function ExecutionHistory() {
       setDetailError("");
       setSelectedExecution(null);
 
-      const response = await fetch(
+      const response = await authenticatedFetch(
         `${API_URL}/api/execution-history/${encodeURIComponent(executionId)}`
       );
 
@@ -73,7 +73,39 @@ function ExecutionHistory() {
   };
 
   useEffect(() => {
-    fetchHistory();
+    let cancelled = false;
+
+    const initialLoad = async () => {
+      try {
+        const response = await authenticatedFetch(`${API_URL}/api/execution-history`);
+        const result = await response.json();
+
+        if (!response.ok || !result.success) {
+          throw new Error(
+            result.message || "Unable to load execution history."
+          );
+        }
+
+        if (!cancelled) {
+          setExecutions(result.data?.executions || []);
+          setError("");
+        }
+      } catch (err) {
+        if (!cancelled) {
+          setError(err.message);
+        }
+      } finally {
+        if (!cancelled) {
+          setLoading(false);
+        }
+      }
+    };
+
+    void initialLoad();
+
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
   return (

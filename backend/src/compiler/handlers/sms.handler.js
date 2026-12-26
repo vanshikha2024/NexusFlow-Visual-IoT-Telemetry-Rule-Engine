@@ -24,9 +24,21 @@ export const resetAlertCounter = () => {
  */
 export const createSmsAlertSink = (node, context, options = {}) => {
   const recipient =
-    node.config?.recipient || node.data?.recipient || options.recipient || '+1000000000';
+    node.config?.recipient ||
+    node.config?.phone ||
+    node.data?.config?.recipient ||
+    node.data?.config?.phone ||
+    node.data?.recipient ||
+    node.data?.phone ||
+    options.recipient ||
+    '+1000000000';
+
   const customMessage =
-    node.config?.message || node.data?.message || options.message || null;
+    node.config?.message ||
+    node.data?.config?.message ||
+    node.data?.message ||
+    options.message ||
+    null;
 
   return (source$) =>
     new Observable((subscriber) => {

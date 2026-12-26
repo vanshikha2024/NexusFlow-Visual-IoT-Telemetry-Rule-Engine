@@ -1,10 +1,11 @@
+import { authenticatedFetch } from "./authenticatedFetch";
 
 const API_URL =
   import.meta.env.VITE_SERVER_URL || "http://localhost:5000";
 
 export async function checkBackendHealth() {
   try {
-    const response = await fetch(`${API_URL}/api/health`);
+    const response = await authenticatedFetch(`${API_URL}/api/health`);
 
     if (!response.ok) {
       throw new Error(`Backend returned ${response.status}`);
@@ -36,7 +37,7 @@ export async function getSensorTelemetry(sensorId, options = {}) {
   const query = params.toString();
   const url = `${API_URL}/api/telemetry/${encodeURIComponent(sensorId)}${query ? `?${query}` : ""}`;
 
-  const response = await fetch(url);
+  const response = await authenticatedFetch(url);
 
   if (!response.ok) {
     throw new Error(`Telemetry request failed: ${response.status}`);
@@ -47,7 +48,7 @@ export async function getSensorTelemetry(sensorId, options = {}) {
 }
 
 export async function getLatestSensorTelemetry(sensorId) {
-  const response = await fetch(
+  const response = await authenticatedFetch(
     `${API_URL}/api/telemetry/${encodeURIComponent(sensorId)}/latest`
   );
 
@@ -60,7 +61,7 @@ export async function getLatestSensorTelemetry(sensorId) {
 }
 
 export async function getTelemetryMetrics() {
-  const response = await fetch(`${API_URL}/api/telemetry/metrics`);
+  const response = await authenticatedFetch(`${API_URL}/api/telemetry/metrics`);
 
   if (!response.ok) {
     throw new Error(`Metrics request failed: ${response.status}`);
@@ -77,7 +78,7 @@ export async function getTelemetryMetrics() {
 
 
 export async function getTelemetryDevices() {
-  const response = await fetch(`${API_URL}/api/telemetry/devices`);
+  const response = await authenticatedFetch(`${API_URL}/api/telemetry/devices`);
 
   if (!response.ok) {
     throw new Error(`Devices request failed: ${response.status}`);
@@ -95,7 +96,7 @@ export async function getTelemetryDevices() {
 // Workflow API functions
 
 export async function createWorkflow(workflow) {
-  const response = await fetch(`${API_URL}/api/workflows`, {
+  const response = await authenticatedFetch(`${API_URL}/api/workflows`, {
     method: "POST",
     headers: {
       "Content-Type": "application/json",
@@ -113,7 +114,7 @@ export async function createWorkflow(workflow) {
 }
 
 export async function getWorkflows() {
-  const response = await fetch(`${API_URL}/api/workflows`);
+  const response = await authenticatedFetch(`${API_URL}/api/workflows`);
 
   const result = await response.json();
 
@@ -125,7 +126,7 @@ export async function getWorkflows() {
 }
 
 export async function getWorkflowById(id) {
-  const response = await fetch(
+  const response = await authenticatedFetch(
     `${API_URL}/api/workflows/${encodeURIComponent(id)}`
   );
 
@@ -139,7 +140,7 @@ export async function getWorkflowById(id) {
 }
 
 export async function updateWorkflow(id, workflow) {
-  const response = await fetch(
+  const response = await authenticatedFetch(
     `${API_URL}/api/workflows/${encodeURIComponent(id)}`,
     {
       method: "PUT",
@@ -159,7 +160,7 @@ export async function updateWorkflow(id, workflow) {
   return result.data;
 }
 export async function deleteWorkflow(id) {
-  const response = await fetch(
+  const response = await authenticatedFetch(
     `${API_URL}/api/workflows/${encodeURIComponent(id)}`,
     {
       method: "DELETE",
@@ -176,7 +177,7 @@ export async function deleteWorkflow(id) {
 }
 
 export async function validateWorkflowGraph(workflow) {
-  const response = await fetch(`${API_URL}/api/workflows/validate`, {
+  const response = await authenticatedFetch(`${API_URL}/api/workflows/validate`, {
     method: "POST",
     headers: {
       "Content-Type": "application/json",
@@ -194,7 +195,7 @@ export async function validateWorkflowGraph(workflow) {
 }
 
 export async function startWorkflow(id) {
-  const response = await fetch(
+  const response = await authenticatedFetch(
     `${API_URL}/api/workflows/${encodeURIComponent(id)}/start`,
     { method: "POST" }
   );
@@ -209,7 +210,7 @@ export async function startWorkflow(id) {
 }
 
 export async function stopWorkflow(id) {
-  const response = await fetch(
+  const response = await authenticatedFetch(
     `${API_URL}/api/workflows/${encodeURIComponent(id)}/stop`,
     { method: "POST" }
   );
@@ -218,6 +219,78 @@ export async function stopWorkflow(id) {
 
   if (!response.ok || !result.success) {
     throw new Error(result.message || "Unable to stop workflow");
+  }
+
+  return result.data;
+}
+// Device Management API
+
+export async function getDevices() {
+  const response = await authenticatedFetch(`${API_URL}/api/devices`);
+  const result = await response.json();
+
+  if (!response.ok || !result.success) {
+    throw new Error(result.message || "Unable to retrieve devices");
+  }
+
+  return result.data;
+}
+
+export async function registerDevice(device) {
+  const response = await authenticatedFetch(`${API_URL}/api/devices`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify(device),
+  });
+
+  const result = await response.json();
+
+  if (!response.ok || !result.success) {
+    throw new Error(result.message || "Unable to register device");
+  }
+
+  return result.data;
+}
+
+export async function updateDevice(sensorId, device) {
+  const response = await authenticatedFetch(
+    `${API_URL}/api/devices/${encodeURIComponent(sensorId)}`,
+    {
+      method: "PUT",
+      headers: {
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify(device),
+    }
+  );
+
+  const result = await response.json();
+
+  if (!response.ok || !result.success) {
+    throw new Error(result.message || "Unable to update device");
+  }
+
+  return result.data;
+}
+
+export async function updateDeviceStatus(sensorId, enabled) {
+  const response = await authenticatedFetch(
+    `${API_URL}/api/devices/${encodeURIComponent(sensorId)}/status`,
+    {
+      method: "PATCH",
+      headers: {
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({ enabled }),
+    }
+  );
+
+  const result = await response.json();
+
+  if (!response.ok || !result.success) {
+    throw new Error(result.message || "Unable to update device status");
   }
 
   return result.data;

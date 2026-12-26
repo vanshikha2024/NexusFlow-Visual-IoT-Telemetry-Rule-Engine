@@ -1,4 +1,5 @@
 import { Router } from 'express';
+
 import {
   createTelemetry,
   createBulkTelemetry,
@@ -7,34 +8,39 @@ import {
   getTelemetryMetrics,
   getTelemetryDevices,
 } from '../controllers/telemetry.controller.js';
+
 import {
   validateTelemetry,
   validateTelemetryBulk,
 } from '../validators/telemetry.validator.js';
 
+import {
+  requireDeviceAuth,
+  requireBulkDeviceAuth,
+} from '../middleware/deviceAuth.middleware.js';
+
 const router = Router();
 
-// Ingest single telemetry record
-// POST /api/telemetry
-router.post('/', validateTelemetry, createTelemetry);
+router.post(
+  '/',
+  validateTelemetry,
+  requireDeviceAuth,
+  createTelemetry
+);
 
-// Ingest batch of telemetry records
-// POST /api/telemetry/bulk
-router.post('/bulk', validateTelemetryBulk, createBulkTelemetry);
+router.post(
+  '/bulk',
+  validateTelemetryBulk,
+  requireBulkDeviceAuth,
+  createBulkTelemetry
+);
 
-// Retrieve telemetry operational metrics
-// GET /api/telemetry/metrics
 router.get('/metrics', getTelemetryMetrics);
 
-// GET /api/telemetry/devices
 router.get('/devices', getTelemetryDevices);
 
-// Query telemetry records by sensorId
-// GET /api/telemetry/:sensorId
 router.get('/:sensorId', getTelemetryBySensor);
 
-// Query latest telemetry record for sensorId
-// GET /api/telemetry/:sensorId/latest
 router.get('/:sensorId/latest', getLatestTelemetry);
 
 export default router;

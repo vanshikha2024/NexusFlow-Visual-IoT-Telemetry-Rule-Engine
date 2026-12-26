@@ -91,6 +91,53 @@ export class ExecutionHistoryRepository {
     }
   }
 
+    async updateAlertStatus(id, alertKey, status) {
+    this._ensureDatabaseAvailable();
+
+    try {
+      if (this._mockStore) {
+        const record = this._mockStore.find(
+          (item) => item.id === id || item._id === id
+        );
+
+        if (!record) return null;
+
+        record.alertStatuses = {
+          ...(record.alertStatuses || {}),
+          [alertKey]: status,
+        };
+
+        return this._formatDocument(record);
+      }
+
+      const execution = await this.model.findByIdAndUpdate(
+        id,
+        {
+          $set: {
+            [`alertStatuses.${alertKey}`]: status,
+          },
+        },
+        { new: true, runValidators: true }
+      );
+
+      return execution ? this._formatDocument(execution) : null;
+    } catch (err) {
+      if (err instanceof ApiError) throw err;
+
+      if (
+        err.name === 'MongoServerSelectionError' ||
+        err.name === 'MongoNetworkError'
+      ) {
+        throw new ApiError(503, 'Database service unavailable. Please retry later.');
+      }
+
+      throw new ApiError(
+        500,
+        `Failed to update alert status: ${err.message}`
+      );
+    }
+  }
+
   async findByWorkflowId(workflowId, options = {}) {
     this._ensureDatabaseAvailable();
 

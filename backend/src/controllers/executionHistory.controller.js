@@ -40,3 +40,20 @@ export const getWorkflowHistory = asyncHandler(async (req, res) => {
     "Workflow execution history retrieved successfully"
   );
 });
+
+export const updateAlertStatus = asyncHandler(async (req, res) => {
+  const { alertKey } = req.params;
+  const { status } = req.body;
+
+  const result = await executionHistoryService.updateAlertStatus(
+    req.params.id,
+    alertKey,
+    status
+  );
+
+  return ApiResponse.success(
+    res,
+    result,
+    'Alert status updated successfully'
+  );
+});

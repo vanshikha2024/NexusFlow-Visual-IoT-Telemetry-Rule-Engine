@@ -57,6 +57,10 @@ const executionHistorySchema = new mongoose.Schema(
       type: [executionLogSchema],
       default: [],
     },
+    alertStatuses: {
+      type: mongoose.Schema.Types.Mixed,
+      default: () => ({}),
+    },
     error: {
       type: String,
       default: '',

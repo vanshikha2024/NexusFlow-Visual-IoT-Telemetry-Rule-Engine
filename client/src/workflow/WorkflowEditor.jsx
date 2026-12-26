@@ -1,5 +1,6 @@
-
+import { authenticatedFetch } from "../services/authenticatedFetch";
 import { useCallback, useEffect, useState } from "react";
+import useWorkflowActivity from "../hooks/useWorkflowActivity";
 
 import {
   ReactFlow,
@@ -62,6 +63,56 @@ const nextId = (existingNodes = []) => {
 
   return newId;
 };
+function normalizeLoadedNode(node) {
+  if (node.data?.category && node.data?.label) {
+    return node;
+  }
+
+  const type = String(node.type || "").toLowerCase();
+
+  const isSource = type === "datasource";
+
+  const isAction = [
+    "action",
+    "sms",
+    "webhook",
+    "telegram",
+    "sink",
+  ].includes(type);
+
+  const category = isSource
+    ? "Data Sources"
+    : isAction
+      ? "Actions"
+      : "Processing";
+
+  const color = isSource
+    ? "#0ea5e9"
+    : isAction
+      ? "#ef4444"
+      : "#8b5cf6";
+
+  return {
+    ...node,
+    type: isSource
+      ? "dataSource"
+      : isAction
+        ? "action"
+        : "math",
+
+    data: {
+      ...node.data,
+      category,
+      color,
+      label: node.data?.label || node.label || node.type,
+      description: node.data?.description || node.description || "",
+      config: {
+        ...(node.config || {}),
+        ...(node.data?.config || {}),
+      },
+    },
+  };
+}
 
 function WorkflowCanvas() {
   const [nodes, setNodes, onNodesChange] = useNodesState([]);
@@ -86,6 +137,34 @@ function WorkflowCanvas() {
   // Workflow lifecycle status
   const [workflowStatus, setWorkflowStatus] = useState("draft");
   const [lifecycleLoading, setLifecycleLoading] = useState(false);
+  const activeNodes = useWorkflowActivity(
+    workflowId,
+    workflowStatus
+  );
+  const displayNodes = nodes.map((node) => ({
+    ...node,
+    className: [
+      node.className,
+      activeNodes[node.id] ? "nf-live-node" : "",
+    ]
+      .filter(Boolean)
+      .join(" "),
+  }));
+
+  const displayEdges = edges.map((edge) => {
+    const isActive = Boolean(activeNodes[edge.source]);
+
+    return {
+      ...edge,
+      animated: isActive,
+      className: [
+        edge.className,
+        isActive ? "nf-live-edge" : "",
+      ]
+        .filter(Boolean)
+        .join(" "),
+    };
+  });
 
   const selectedNode =
     nodes.find((node) => node.id === selectedNodeId) || null;
@@ -125,7 +204,26 @@ function WorkflowCanvas() {
   };
 
   useEffect(() => {
-    refreshWorkflows();
+    let cancelled = false;
+
+    const loadWorkflows = async () => {
+      try {
+        const result = await getWorkflows();
+        const workflows = result.workflows || [];
+
+        if (!cancelled) {
+          setSavedWorkflows(workflows);
+        }
+      } catch (error) {
+        console.error("Failed to load workflows:", error);
+      }
+    };
+
+    void loadWorkflows();
+
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
   // Validate workflow
@@ -248,7 +346,7 @@ function WorkflowCanvas() {
       const API_URL =
         import.meta.env.VITE_SERVER_URL || "http://localhost:5000";
 
-      const response = await fetch(
+      const response = await authenticatedFetch(
         `${API_URL}/api/workflows/${encodeURIComponent(workflowId)}/execute`,
         { method: "POST" }
       );
@@ -285,7 +383,7 @@ function WorkflowCanvas() {
   const onConnect = useCallback(
     (params) => {
       setEdges((currentEdges) =>
-        addEdge({ ...params, animated: true }, currentEdges)
+        addEdge({ ...params, animated: false }, currentEdges)
       );
     },
     [setEdges]
@@ -405,8 +503,12 @@ function WorkflowCanvas() {
       setWorkflowId(fullWorkflow.id || fullWorkflow._id);
       setWorkflowName(fullWorkflow.name);
 
-      setNodes(fullWorkflow.nodes || []);
+      setNodes(
+        (fullWorkflow.nodes || []).map(normalizeLoadedNode)
+      );
+
       setEdges(fullWorkflow.edges || []);
+      setSelectedNodeId(null);
 
       setSelectedWorkflowId(id);
 
@@ -658,8 +760,8 @@ function WorkflowCanvas() {
 
         <div className="workflow-canvas">
           <ReactFlow
-            nodes={nodes}
-            edges={edges}
+            nodes={displayNodes}
+            edges={displayEdges}
             nodeTypes={nodeTypes}
             onNodesChange={onNodesChange}
             onEdgesChange={onEdgesChange}

@@ -4,20 +4,66 @@ import telemetryRoutes from './telemetry.routes.js';
 import { ApiResponse } from '../utils/apiResponse.js';
 import workflowRoutes from './workflow.routes.js';
 import executionHistoryRoutes from './executionHistory.routes.js';
+import deviceRoutes from './device.routes.js';
+import authRoutes from './auth.routes.js';
+import {
+  requireAuth,
+} from '../middleware/auth.middleware.js';
+
+import {
+  protectMutationOrigin,
+} from '../middleware/origin.middleware.js';
 
 const router = Router();
+function protectTelemetryAccess(req, res, next) {
+  // Temporarily preserve existing IoT ingestion.
+  const isIngestion =
+    req.method === 'POST' &&
+    (req.path === '/' || req.path === '/bulk');
 
-// Mount health check routes: /api/health
+  if (isIngestion) {
+    return next();
+  }
+
+  return requireAuth(req, res, next);
+}
+
+// Public health check
 router.use('/health', healthRoutes);
 
-// Mount telemetry ingestion and query routes: /api/telemetry
-router.use('/telemetry', telemetryRoutes);
+// Authentication and administrator routes
+router.use('/auth', authRoutes);
 
-// Mount workflow routes: /api/workflow
-router.use('/workflows', workflowRoutes);
+// Protect telemetry queries while preserving ingestion
+router.use(
+  '/telemetry',
+  protectTelemetryAccess,
+  telemetryRoutes
+);
 
-// Mount execution history routes: /api/execution-history
-router.use('/execution-history', executionHistoryRoutes);
+// Protected device management
+router.use(
+  '/devices',
+  requireAuth,
+  protectMutationOrigin,
+  deviceRoutes
+);
+
+// Protected workflow management
+router.use(
+  '/workflows',
+  requireAuth,
+  protectMutationOrigin,
+  workflowRoutes
+);
+
+// Protected execution history and alerts
+router.use(
+  '/execution-history',
+  requireAuth,
+  protectMutationOrigin,
+  executionHistoryRoutes
+);
 
 // Root API endpoint: /api
 router.get('/', (req, res) => {
@@ -41,6 +87,10 @@ router.get('/', (req, res) => {
         deleteWorkflow: 'DELETE /api/workflows/:id',
         getWorkflowById: 'GET /api/workflows/:id',
         listWorkflows: 'GET /api/workflows',
+        listDevices: 'GET /api/devices',
+        registerDevice: 'POST /api/devices',
+        updateDevice: 'PUT /api/devices/:sensorId',
+        updateDeviceStatus: 'PATCH /api/devices/:sensorId/status',
       },
     },
     'Welcome to NexusFlow API'

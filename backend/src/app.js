@@ -1,4 +1,6 @@
 import express from 'express';
+import helmet from 'helmet';
+import cookieParser from 'cookie-parser';
 import { corsMiddleware } from './config/cors.js';
 import { requestLogger } from './middleware/requestLogger.js';
 import { notFoundHandler } from './middleware/notFoundHandler.js';
@@ -9,7 +11,9 @@ import { env } from './config/env.js';
 const app = express();
 
 // Security and CORS middleware
+app.use(helmet());
 app.use(corsMiddleware);
+app.use(cookieParser());
 
 // Request body parsers
 app.use(express.json({ limit: env.MAX_REQUEST_SIZE }));

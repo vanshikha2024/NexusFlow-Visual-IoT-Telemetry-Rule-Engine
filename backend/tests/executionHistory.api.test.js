@@ -1,12 +1,17 @@
 import { describe, it, before, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
-import request from 'supertest';
+import { setupTestAuthentication } from './helpers/authenticatedRequest.js';
 
 import app from '../src/app.js';
 import { executionHistoryRepository } from '../src/repositories/executionHistory.repository.js';
 import { workflowRepository } from '../src/repositories/workflow.repository.js';
 
 describe('Execution History API', () => {
+  let auth;
+
+  beforeEach((t) => {
+    auth = setupTestAuthentication(t);
+  });
   const mockExecutionStore = [];
   const mockWorkflowStore = [];
 
@@ -67,7 +72,7 @@ describe('Execution History API', () => {
         createExecution('execution_2', '2026-11-18T11:00:00Z', 'failed')
       );
 
-      const response = await request(app)
+      const response = await auth.request(app)
         .get('/api/execution-history');
 
       assert.equal(response.statusCode, 200);
@@ -90,7 +95,7 @@ describe('Execution History API', () => {
         createExecution('execution_3', '2026-11-18T12:00:00Z')
       );
 
-      const response = await request(app)
+      const response = await auth.request(app)
         .get('/api/execution-history?limit=1&skip=1');
 
       assert.equal(response.statusCode, 200);
@@ -120,7 +125,7 @@ describe('Execution History API', () => {
         )
       );
 
-      const response = await request(app)
+      const response = await auth.request(app)
         .get(`/api/execution-history/workflow/${workflowId}`);
 
       assert.equal(response.statusCode, 200);
@@ -134,7 +139,7 @@ describe('Execution History API', () => {
     });
 
     it('should return 404 for a workflow that does not exist', async () => {
-      const response = await request(app)
+      const response = await auth.request(app)
         .get('/api/execution-history/workflow/unknown_workflow');
 
       assert.equal(response.statusCode, 404);
@@ -147,7 +152,7 @@ describe('Execution History API', () => {
         createExecution('execution_details_1', '2026-11-18T10:00:00Z')
       );
 
-      const response = await request(app)
+      const response = await auth.request(app)
         .get('/api/execution-history/execution_details_1');
 
       assert.equal(response.statusCode, 200);
@@ -158,8 +163,79 @@ describe('Execution History API', () => {
     });
 
     it('should return 404 when execution ID does not exist', async () => {
-      const response = await request(app)
+      const response = await auth.request(app)
         .get('/api/execution-history/unknown_execution');
+
+      assert.equal(response.statusCode, 404);
+    });
+  });
+    describe('PATCH /api/execution-history/:id/alerts/:alertKey/status', () => {
+    it('should acknowledge an existing alert and persist its status', async () => {
+      await executionHistoryRepository.createExecution({
+        ...createExecution(
+          'execution_alert_1',
+          '2026-11-18T10:00:00Z'
+        ),
+        results: {
+          alerts: [
+            {
+              message: 'Temperature threshold exceeded',
+              timestamp: new Date('2026-11-18T10:00:00Z'),
+            },
+          ],
+        },
+      });
+
+      const response = await auth.request(app)
+        .patch('/api/execution-history/execution_alert_1/alerts/alert-0/status')
+        .send({ status: 'acknowledged' });
+
+      assert.equal(response.statusCode, 200);
+      console.log("ACKNOWLEDGE RESPONSE:", response.statusCode, response.body);
+      console.log('ALERT STATUS RESPONSE:', response.statusCode, response.body);
+      assert.equal(response.body.success, true);
+      assert.equal(response.body.data.status, 'acknowledged');
+
+      const saved = await executionHistoryRepository.findById(
+        'execution_alert_1'
+      );
+
+      assert.equal(
+        saved.alertStatuses['alert-0'],
+        'acknowledged'
+      );
+    });
+
+    it('should reject an invalid alert status', async () => {
+      await executionHistoryRepository.createExecution({
+        ...createExecution(
+          'execution_alert_2',
+          '2026-11-18T11:00:00Z'
+        ),
+        results: {
+          alerts: [{ message: 'Test alert' }],
+        },
+      });
+
+      const response = await auth.request(app)
+        .patch('/api/execution-history/execution_alert_2/alerts/alert-0/status')
+        .send({ status: 'ignored' });
+
+console.log("INVALID STATUS RESPONSE:", response.statusCode, response.body);
+      assert.equal(response.statusCode, 400);
+    });
+
+    it('should return 404 for an alert that does not exist', async () => {
+      await executionHistoryRepository.createExecution(
+        createExecution(
+          'execution_alert_3',
+          '2026-11-18T12:00:00Z'
+        )
+      );
+
+      const response = await auth.request(app)
+        .patch('/api/execution-history/execution_alert_3/alerts/alert-0/status')
+        .send({ status: 'resolved' });
 
       assert.equal(response.statusCode, 404);
     });

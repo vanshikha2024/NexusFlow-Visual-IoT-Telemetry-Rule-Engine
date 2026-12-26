@@ -1,4 +1,3 @@
-
 import { CONFIG_FIELDS } from "./nodeTypes";
 
 export default function ConfigPanel({ node, onChange }) {
@@ -11,8 +10,30 @@ export default function ConfigPanel({ node, onChange }) {
     );
   }
 
-  const fields = CONFIG_FIELDS[node.data.label] || [];
-  const config = node.data.config || {};
+  const config = node.data?.config || {};
+
+  const labelAliases = {
+    "WebSocket Test Sensor": "Temperature Sensor",
+    "Temperature Threshold": "Threshold Condition",
+  };
+
+  const configLabel =
+    labelAliases[node.data?.label] || node.data?.label;
+
+  const fields =
+    CONFIG_FIELDS[configLabel] ||
+    Object.entries(config).map(([key, value]) => ({
+      key,
+      label: key
+        .replace(/([A-Z])/g, " $1")
+        .replace(/^./, (char) => char.toUpperCase()),
+      input:
+        typeof value === "number"
+          ? "number"
+          : key === "message"
+            ? "textarea"
+            : "text",
+    }));
 
   return (
     <aside className="config-panel">
